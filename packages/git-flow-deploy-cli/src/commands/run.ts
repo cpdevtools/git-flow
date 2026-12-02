@@ -11,8 +11,8 @@ import {
   prepareStorageMigrations,
   waitForSwarmConvergence,
   waitForSwarmJobCompletion,
-  checkSwarmNodes,
-  describeNodeCheck,
+  checkSwarmPlacement,
+  describePlacementCheck,
 } from '@cpdevtools/git-flow-deploy';
 import { readSecret } from '../secrets.js';
 
@@ -49,19 +49,33 @@ export default class Run extends Command {
 
     const manifest = await parseDeployYml(manifestPath);
 
-    // Before anything touches the swarm: when a node that can take tasks is down,
-    // swarm is already moving its tasks onto the others, and a deploy adds to that
-    // pile. Refuse until the node is back or drained. Drained nodes never block.
-    // DEPLOY_SKIP_NODE_CHECK=1 on the gateway is the escape hatch.
+    // The deploy command logs in to the registry with $GITHUB_TOKEN before pulling
+    // (`docker login … && docker stack deploy --with-registry-auth`). In production
+    // the token arrives as a docker/swarm secret mounted via GITHUB_TOKEN_FILE, not
+    // as an exported env var, so $GITHUB_TOKEN would otherwise be empty and pulls of
+    // private/internal images fail. Resolve it here and pass it through; deploys that
+    // need no registry auth simply proceed without a token.
+    let deployEnv: Record<string, string> | undefined;
+    try {
+      deployEnv = { GITHUB_TOKEN: await readSecret('GITHUB_TOKEN') };
+    } catch {
+      deployEnv = undefined;
+    }
+
+    // Before anything touches the swarm: every service in the stack needs a node it
+    // can run on (Ready, active, meeting its placement constraints). Otherwise
+    // swarm accepts the spec, the tasks sit Pending, and the deploy only fails when
+    // the convergence wait times out. DEPLOY_SKIP_PLACEMENT_CHECK=1 on the gateway
+    // is the escape hatch.
     if (manifest.method === 'swarm' || manifest.method === 'swarm-job') {
-      if (process.env['DEPLOY_SKIP_NODE_CHECK'] === '1') {
-        this.log('▸ Swarm node check skipped (DEPLOY_SKIP_NODE_CHECK=1).');
+      if (process.env['DEPLOY_SKIP_PLACEMENT_CHECK'] === '1') {
+        this.log('\u25b8 Placement check skipped (DEPLOY_SKIP_PLACEMENT_CHECK=1).');
       } else {
-        this.log('▸ Checking swarm nodes…');
-        const nodes = checkSwarmNodes();
-        for (const line of describeNodeCheck(nodes)) this.log(line);
-        if (!nodes.ok) {
-          this.log('✗ Refusing to deploy.');
+        this.log('\u25b8 Checking where the stack\u2019s services can run\u2026');
+        const placement = checkSwarmPlacement({ workDir, env: deployEnv });
+        for (const line of describePlacementCheck(placement)) this.log(line);
+        if (!placement.ok) {
+          this.log('\u2717 Refusing to deploy.');
           this.exit(1);
         }
       }
@@ -84,19 +98,6 @@ export default class Run extends Command {
     }
 
     this.log(`\u25b8 Running: ${manifest.deployCommand}`);
-
-    // The deploy command logs in to the registry with $GITHUB_TOKEN before pulling
-    // (`docker login … && docker stack deploy --with-registry-auth`). In production
-    // the token arrives as a docker/swarm secret mounted via GITHUB_TOKEN_FILE, not
-    // as an exported env var, so $GITHUB_TOKEN would otherwise be empty and pulls of
-    // private/internal images fail. Resolve it here and pass it through; deploys that
-    // need no registry auth simply proceed without a token.
-    let deployEnv: Record<string, string> | undefined;
-    try {
-      deployEnv = { GITHUB_TOKEN: await readSecret('GITHUB_TOKEN') };
-    } catch {
-      deployEnv = undefined;
-    }
 
     const exitCode = await runDeploy(
       manifest,
