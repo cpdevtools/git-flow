@@ -39,6 +39,25 @@ export {
   rolloutStateOf,
   aggregateRollout,
 } from './swarm-rollout.js';
+export type {
+  SwarmNode,
+  StackService,
+  ServicePlacement,
+  PlacementCheck,
+  PlacementCheckOptions,
+  Constraint,
+  ShellRunner,
+} from './swarm-placement.js';
+export {
+  checkSwarmPlacement,
+  judgePlacement,
+  describePlacementCheck,
+  parseNodeInspect,
+  parseStackConfig,
+  parseConstraint,
+  nodeMeets,
+  STACK_CONFIG_COMMAND,
+} from './swarm-placement.js';
 export type { ReposConfig } from './repo-rules.js';
 export {
   DEFAULT_REPOS_CONFIG_PATH,

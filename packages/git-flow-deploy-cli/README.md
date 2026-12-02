@@ -52,6 +52,16 @@ intercept it — that version is what later proves the replacement instance is t
 `run` streams stdout and stderr, and for a swarm manifest with a `swarmService` it additionally waits
 for convergence rather than returning as soon as `docker stack deploy` accepts the spec.
 
+For a `swarm` or `swarm-job` manifest, `run` first checks that every service in the stack has a node
+it can run on, and exits 1 without deploying when one has none. A node qualifies when it is Ready,
+its availability is active, and it meets all of the service's placement constraints. The stack is
+read with `docker stack config` from the same files, overlay and `.env` the deploy uses, and the
+nodes with `docker node inspect`, so it needs a manager's socket. Otherwise swarm accepts the deploy,
+the tasks sit Pending ("no suitable node"), and `run` only fails when the convergence wait times
+out. A service scaled to zero needs no node; one with `max_replicas_per_node` needs enough of them.
+Drained and down nodes are named in the log. Memory is not checked: swarm only counts reservations.
+`DEPLOY_SKIP_PLACEMENT_CHECK=1` skips the check.
+
 ### Signatures
 
 ```bash
