@@ -11,6 +11,8 @@ import {
   prepareStorageMigrations,
   waitForSwarmConvergence,
   waitForSwarmJobCompletion,
+  checkSwarmNodes,
+  describeNodeCheck,
 } from '@cpdevtools/git-flow-deploy';
 import { readSecret } from '../secrets.js';
 
@@ -46,6 +48,24 @@ export default class Run extends Command {
       flags['shared-storage-base'] ?? process.env['SHARED_STORAGE_BASE_DIR'];
 
     const manifest = await parseDeployYml(manifestPath);
+
+    // Before anything touches the swarm: when a node that can take tasks is down,
+    // swarm is already moving its tasks onto the others, and a deploy adds to that
+    // pile. Refuse until the node is back or drained. Drained nodes never block.
+    // DEPLOY_SKIP_NODE_CHECK=1 on the gateway is the escape hatch.
+    if (manifest.method === 'swarm' || manifest.method === 'swarm-job') {
+      if (process.env['DEPLOY_SKIP_NODE_CHECK'] === '1') {
+        this.log('▸ Swarm node check skipped (DEPLOY_SKIP_NODE_CHECK=1).');
+      } else {
+        this.log('▸ Checking swarm nodes…');
+        const nodes = checkSwarmNodes();
+        for (const line of describeNodeCheck(nodes)) this.log(line);
+        if (!nodes.ok) {
+          this.log('✗ Refusing to deploy.');
+          this.exit(1);
+        }
+      }
+    }
 
     if (sharedStorageBase && declaresSharedStorage(manifest)) {
       this.log(

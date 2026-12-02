@@ -52,6 +52,13 @@ intercept it — that version is what later proves the replacement instance is t
 `run` streams stdout and stderr, and for a swarm manifest with a `swarmService` it additionally waits
 for convergence rather than returning as soon as `docker stack deploy` accepts the spec.
 
+For a `swarm` or `swarm-job` manifest, `run` first lists the swarm's nodes (`docker node ls`, so it
+needs a manager's socket) and exits 1 without deploying when a node that can take tasks (active or
+paused) is not Ready. Swarm moves a dead node's tasks onto the others, and a deploy started then adds
+to that load. Drained nodes never block; they are named in the log, as is a swarm whose workers are
+all drained. To deploy past a dead node, drain it on a manager
+(`docker node update --availability drain <node>`). `DEPLOY_SKIP_NODE_CHECK=1` skips the check.
+
 ### Signatures
 
 ```bash

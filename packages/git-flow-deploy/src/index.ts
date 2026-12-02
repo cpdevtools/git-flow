@@ -39,6 +39,8 @@ export {
   rolloutStateOf,
   aggregateRollout,
 } from './swarm-rollout.js';
+export type { SwarmNode, SwarmNodeCheck } from './swarm-nodes.js';
+export { checkSwarmNodes, judgeNodes, parseNodeList, describeNodeCheck } from './swarm-nodes.js';
 export type { ReposConfig } from './repo-rules.js';
 export {
   DEFAULT_REPOS_CONFIG_PATH,
