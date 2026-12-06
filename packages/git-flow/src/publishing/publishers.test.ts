@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { isTransientRegistryError, dockerPushWithRetry } from './publishers.js';
+import { isTransientRegistryError, dockerPushWithRetry, isFirstPushDenial } from './publishers.js';
 
 describe('isTransientRegistryError', () => {
   it('treats the GHCR secondary-rate-limit 403 as transient', () => {
@@ -92,5 +92,61 @@ describe('dockerPushWithRetry', () => {
     // Initial attempt + 3 retries = 4 pushes; sleeps between them = 3.
     expect(push).toHaveBeenCalledTimes(4);
     expect(sleep).toHaveBeenCalledTimes(3);
+  });
+
+  describe('ghcr first-push denial (#232)', () => {
+    // Exact output from dcm-images-devcontainers run 47690249839.
+    const denied =
+      'The push refers to repository [ghcr.io/cpdevtools/dcm-images-devcontainers/java-dc-image]\n' +
+      'd01cc981e70d: Waiting\nerror from registry: denied\ndenied';
+
+    it('retries a denied once and then succeeds', async () => {
+      const push = vi
+        .fn()
+        .mockResolvedValueOnce({ exitCode: 1, output: denied })
+        .mockResolvedValueOnce({ exitCode: 0, output: '' });
+      const sleep = vi.fn().mockResolvedValue(undefined);
+
+      await dockerPushWithRetry('ghcr.io/org/img:temp-abc', {
+        push,
+        sleep,
+        deniedRetryDelayMs: 1234,
+      });
+
+      expect(push).toHaveBeenCalledTimes(2);
+      expect(sleep).toHaveBeenCalledTimes(1);
+      expect(sleep).toHaveBeenCalledWith(1234);
+    });
+
+    it('throws on a second denied, after exactly one retry', async () => {
+      const push = vi.fn().mockResolvedValue({ exitCode: 1, output: denied });
+      const sleep = vi.fn().mockResolvedValue(undefined);
+
+      await expect(
+        dockerPushWithRetry('ghcr.io/org/img:temp-abc', { push, sleep }),
+      ).rejects.toThrow(/denied/);
+
+      expect(push).toHaveBeenCalledTimes(2);
+      expect(sleep).toHaveBeenCalledTimes(1);
+    });
+
+    it('throws on the first denied from a non-GitHub registry', async () => {
+      const push = vi.fn().mockResolvedValue({ exitCode: 1, output: denied });
+      const sleep = vi.fn().mockResolvedValue(undefined);
+
+      await expect(
+        dockerPushWithRetry('myregistry.azurecr.io/img:temp-abc', { push, sleep }),
+      ).rejects.toThrow(/denied/);
+
+      expect(push).toHaveBeenCalledTimes(1);
+      expect(sleep).not.toHaveBeenCalled();
+    });
+
+    it('matches only ghcr hosts and denied output', () => {
+      expect(isFirstPushDenial('ghcr.io/org/img:1', 'denied')).toBe(true);
+      expect(isFirstPushDenial('ghcr.io/org/img:1', 'unauthorized')).toBe(false);
+      expect(isFirstPushDenial('docker.io/ghcr.io/img:1', 'denied')).toBe(false);
+      expect(isFirstPushDenial('registry.example.com/ghcr.io:1', 'denied')).toBe(false);
+    });
   });
 });

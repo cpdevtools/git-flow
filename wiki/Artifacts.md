@@ -98,6 +98,11 @@ otherwise publish successfully and then fail verification.
 The image itself is built by the project's `github.actions.build`, usually stamping
 `${PROJECT_VERSION}` as a tag.
 
+A push that fails with a transient registry error (rate limit, 5xx, network) is retried with
+backoff. On ghcr, the first push to a package that does not exist yet is refused with `denied` and
+creates the package as a side effect, so a `denied` from ghcr is retried once, after a short delay.
+A second `denied` fails the push: a token without `packages: write` costs one extra attempt.
+
 ### `docker-service`
 
 `docker-image` without the image: for third-party infrastructure — traefik, mysql, grafana — where

@@ -100,10 +100,22 @@ export function isTransientRegistryError(output: string): boolean {
   return TRANSIENT_PUSH_PATTERNS.some((pattern) => pattern.test(output));
 }
 
+/**
+ * ghcr refuses the first push to a package that does not exist yet with a bare
+ * `denied`, creating the package as a side effect; the next push to the same
+ * name succeeds (git-flow #232). Why is not established, so it gets exactly one
+ * retry: a real permission problem still fails, one attempt later.
+ */
+export function isFirstPushDenial(image: string, output: string): boolean {
+  return image.split('/')[0] === 'ghcr.io' && /\bdenied\b/i.test(output);
+}
+
 export interface DockerPushRetryOptions {
   retries?: number;
   baseDelayMs?: number;
   maxDelayMs?: number;
+  /** Wait before the single retry of a ghcr first-push `denied`. */
+  deniedRetryDelayMs?: number;
   /** Runs a single push attempt. Injectable for tests. */
   push?: (image: string) => Promise<{ exitCode: number | null; output: string }>;
   /** Sleep between attempts. Injectable for tests. */
@@ -127,6 +139,7 @@ const defaultSleep = (ms: number): Promise<void> =>
  * a rate-limited or flaky push is safe and usually succeeds quickly because most
  * layers are already present. Non-transient failures (bad auth, unknown repo)
  * fail immediately so real problems aren't masked by minutes of pointless waits.
+ * The one exception is a ghcr `denied`, retried once (see `isFirstPushDenial`).
  */
 export async function dockerPushWithRetry(
   image: string,
@@ -136,17 +149,30 @@ export async function dockerPushWithRetry(
     retries = 5,
     baseDelayMs = 20_000,
     maxDelayMs = 180_000,
+    deniedRetryDelayMs = 10_000,
     push = defaultDockerPush,
     sleep = defaultSleep,
   } = options;
 
+  let deniedRetried = false;
   for (let attempt = 1; ; attempt++) {
     const { exitCode, output } = await push(image);
     if (exitCode === 0) {
       return;
     }
 
-    if (attempt > retries || !isTransientRegistryError(output)) {
+    const transient = isTransientRegistryError(output);
+    if (!transient && !deniedRetried && isFirstPushDenial(image, output)) {
+      deniedRetried = true;
+      console.log(
+        `  ⚠️  First push to a new ghcr package was denied (${image}); ` +
+          `retrying once in ${Math.round(deniedRetryDelayMs / 1000)}s...`,
+      );
+      await sleep(deniedRetryDelayMs);
+      continue;
+    }
+
+    if (attempt > retries || !transient) {
       throw new Error(
         `docker push ${image} failed (exit ${exitCode ?? 'null'}):\n${output.trim()}`,
       );
