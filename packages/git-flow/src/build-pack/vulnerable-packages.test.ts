@@ -145,7 +145,7 @@ describe('project files and scanning', () => {
   ): DotnetRunner {
     return async (args) => {
       calls.push(args);
-      const projectFile = args[0] === 'restore' ? args[1] : args[1];
+      const projectFile = args[1];
       const answer = answers[projectFile] ?? {};
       if (args[0] === 'restore') {
         if (answer.restoreExit) return { exitCode: answer.restoreExit, stdout: 'error NU1301: no feed', stderr: '' };

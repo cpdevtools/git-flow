@@ -6,9 +6,9 @@
  * project file have a published advisory (direct and transitive), using the
  * same NuGet audit data that produces the NU1901-NU1904 build warnings.
  *
- * The check reads only. It restores packages to answer the question and removes
- * the `obj` folders that restore created, so the build that follows starts from
- * the same tree it would have had without the check.
+ * It restores packages to answer the question, then removes the `obj` folders
+ * that restore created, so the build that follows starts from the same tree it
+ * would have had without the check.
  */
 
 import fg from 'fast-glob';
@@ -134,6 +134,15 @@ function isInside(path: string, directory: string): boolean {
   return rel !== '' && !rel.startsWith('..') && !rel.startsWith(sep) && !/^[a-zA-Z]:/.test(rel);
 }
 
+/** One vulnerable package as `dotnet list package --vulnerable` reports it. */
+type ListedVulnerablePackage = Pick<VulnerablePackage, 'id' | 'version' | 'severity' | 'advisoryUrl' | 'transitive'>;
+
+/** The vulnerable packages and the errors found in the output of `dotnet list package --vulnerable`. */
+interface ParsedVulnerableList {
+  packages: ListedVulnerablePackage[];
+  errors: string[];
+}
+
 /**
  * Read the output of `dotnet list <project> package --vulnerable --format json`.
  *
@@ -141,10 +150,7 @@ function isInside(path: string, directory: string): boolean {
  * @throws When the output holds no JSON document (an SDK older than 7.0.200
  *   does not know `--format json` and prints its help text instead)
  */
-export function parseVulnerableListOutput(stdout: string): {
-  packages: Pick<VulnerablePackage, 'id' | 'version' | 'severity' | 'advisoryUrl' | 'transitive'>[];
-  errors: string[];
-} {
+export function parseVulnerableListOutput(stdout: string): ParsedVulnerableList {
   const lines = stdout.split(/\r?\n/);
   const start = lines.findIndex((line) => line.trim() === '{');
   if (start === -1) throw new Error('no JSON in the output');
@@ -167,7 +173,7 @@ export function parseVulnerableListOutput(stdout: string): {
     .filter((problem) => (problem.level ?? 'error').toLowerCase() === 'error')
     .map((problem) => problem.text ?? 'unknown error');
 
-  const packages = new Map<string, ReturnType<typeof parseVulnerableListOutput>['packages'][0]>();
+  const packages = new Map<string, ListedVulnerablePackage>();
   for (const project of report.projects ?? []) {
     for (const framework of project.frameworks ?? []) {
       const listed: [ListedPackage[], boolean][] = [
@@ -246,7 +252,7 @@ export async function scanVulnerablePackages(
           cwd,
         );
 
-        let parsed: ReturnType<typeof parseVulnerableListOutput>;
+        let parsed: ParsedVulnerableList;
         try {
           parsed = parseVulnerableListOutput(list.stdout);
         } catch {
