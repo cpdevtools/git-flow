@@ -5,7 +5,11 @@
 import * as core from '@actions/core';
 import * as github from '@actions/github';
 import { resolve } from 'node:path';
-import { runBuildPack, cleanupEmptyDraftReleases } from '@cpdevtools/git-flow/build-pack';
+import {
+  runBuildPack,
+  cleanupEmptyDraftReleases,
+  VulnerablePackagesError,
+} from '@cpdevtools/git-flow/build-pack';
 
 async function run(): Promise<void> {
   try {
@@ -203,11 +207,69 @@ projects:
       );
     }
 
+    if (error instanceof VulnerablePackagesError) {
+      await writeSecurityCheckSummary(error);
+    }
+
     core.setFailed(`Build & Pack workflow failed: ${errorMessage}`);
 
     if (error instanceof Error && error.stack) {
       core.debug(error.stack);
     }
+  }
+}
+
+/** Job summary for a release the security check stopped. */
+async function writeSecurityCheckSummary(error: VulnerablePackagesError): Promise<void> {
+  const { vulnerable, problems } = error.scan;
+  try {
+    core.summary.addHeading('Security check stopped the release');
+
+    if (vulnerable.length > 0) {
+      core.summary.addTable([
+        [
+          { data: 'Project', header: true },
+          { data: 'Package', header: true },
+          { data: 'Version', header: true },
+          { data: 'Severity', header: true },
+          { data: 'Advisory', header: true },
+          { data: 'Project file', header: true },
+        ],
+        ...vulnerable.map((pkg) => [
+          pkg.project,
+          `${pkg.id}${pkg.transitive ? ' <em>(transitive)</em>' : ''}`,
+          pkg.version,
+          pkg.severity,
+          pkg.advisoryUrl
+            ? `<a href="${pkg.advisoryUrl}">${pkg.advisoryUrl.split('/').pop()}</a>`
+            : '',
+          `<code>${pkg.projectFile}</code>`,
+        ]),
+      ]);
+    }
+
+    if (problems.length > 0) {
+      core.summary.addHeading('Could not be checked', 3);
+      for (const problem of problems) {
+        core.summary.addRaw(
+          `<details><summary><strong>${problem.project}</strong> — <code>${problem.projectFile}</code></summary>\n\n` +
+            `\`\`\`\n${problem.message}\n\`\`\`\n\n</details>\n`,
+          true,
+        );
+      }
+    }
+
+    core.summary.addRaw(
+      `<p>Nothing was built or released. To release anyway, tick <strong>${error.overrideLabel}</strong> ` +
+        'on the release pull request and re-run this job. To fix it instead, update the packages on the ' +
+        'source branch and release again.</p>\n',
+      true,
+    );
+    await core.summary.write();
+  } catch (summaryErr) {
+    core.warning(
+      `Could not write the job summary: ${summaryErr instanceof Error ? summaryErr.message : String(summaryErr)}`,
+    );
   }
 }
 

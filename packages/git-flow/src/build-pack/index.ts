@@ -58,7 +58,22 @@ export {
 } from './github.js';
 
 // Options parsing
-export { extractPRMetadata, setReleaseIdsInPRBody } from './options.js';
+export {
+  extractPRMetadata,
+  setReleaseIdsInPRBody,
+  securityCheckSection,
+  VULNERABLE_PACKAGES_OVERRIDE_LABEL,
+} from './options.js';
+
+// Release security check (vulnerable NuGet packages in full releases)
+export {
+  findDotnetProjectFiles,
+  scanVulnerablePackages,
+  VulnerablePackagesError,
+  type VulnerablePackage,
+  type VulnerablePackageScan,
+  type SecurityCheckProblem,
+} from './vulnerable-packages.js';
 
 // Artifact generation
 export {

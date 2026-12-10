@@ -6,7 +6,12 @@ import * as semver from 'semver';
 import { parse as parseYaml } from 'yaml';
 import { resolveVersion } from '@cpdevtools/git-flow/version';
 import { parseJson } from '@cpdevtools/ts-dev-utilities/json';
-import { discoverProjects, detectDraftReleases } from '@cpdevtools/git-flow/build-pack';
+import {
+  discoverProjects,
+  detectDraftReleases,
+  findDotnetProjectFiles,
+  securityCheckSection,
+} from '@cpdevtools/git-flow/build-pack';
 
 interface VersionsConfig {
   [placeholder: string]: string;
@@ -158,6 +163,17 @@ async function run() {
       core.info('⚠️  Draft releases detected from a previous attempt');
     }
 
+    // A full release with NuGet packages is checked for vulnerable packages when
+    // the PR is merged; the PR carries the box that lets it through anyway.
+    const fullReleaseProjects = projects.filter((project) =>
+      allProjects.some((p) => p.name === project.name && !p.isPreRelease),
+    );
+    const hasSecurityCheck =
+      (await findDotnetProjectFiles(fullReleaseProjects, projects)).size > 0;
+    if (hasSecurityCheck) {
+      core.info('🔒 Full release with NuGet packages: adding the security check override to the PR');
+    }
+
     // Get current commit SHA
     const { data: refData } = await octokit.rest.git.getRef({
       owner,
@@ -209,6 +225,8 @@ ${hasDraftReleases ? `
 - [ ] Force Rebuild (delete existing drafts and rebuild all artifacts)
 
 > ⚠️ Draft releases detected from a previous attempt. Check "Force Rebuild" to delete existing drafts and rebuild everything, or leave unchecked to resume from existing artifacts.
+` : ''}${hasSecurityCheck ? `
+${securityCheckSection()}
 ` : ''}
 ### Projects
 

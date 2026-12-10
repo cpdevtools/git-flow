@@ -84,6 +84,11 @@ export interface PRMetadata {
   projectsByPlaceholder: Record<string, PRProjectMetadata[]>;
   /** Force rebuild - delete existing draft releases and rebuild all artifacts */
   forceRebuild?: boolean;
+  /**
+   * Security check override - release full versions although their NuGet
+   * packages have known vulnerabilities (the check is skipped)
+   */
+  allowVulnerablePackages?: boolean;
 }
 
 /**
