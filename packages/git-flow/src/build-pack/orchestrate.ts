@@ -17,7 +17,7 @@ import {
   getReleaseTag,
   isArtifactUploaded,
 } from './github.js';
-import { extractPRMetadata } from './options.js';
+import { extractPRMetadata, VULNERABLE_PACKAGES_OVERRIDE_LABEL } from './options.js';
 import type {
   BuildPackContext,
   BuildPackRelease,
@@ -26,6 +26,7 @@ import type {
   PRMetadata,
   ProjectConfig,
 } from './types.js';
+import { scanVulnerablePackages, VulnerablePackagesError } from './vulnerable-packages.js';
 
 /**
  * Main entry point for build & pack workflow
@@ -55,6 +56,19 @@ export async function runBuildPack(
     console.log(`   ${placeholder}: ${projects.map((p) => p.name).join(', ')}`);
   }
 
+  console.log();
+
+  // Discover all workspace projects
+  console.log('🔍 Discovering workspace projects...');
+  const discoveredProjects = await discoverProjects(context.workspaceRoot);
+  console.log(`   Found ${discoveredProjects.length} projects:`);
+  discoveredProjects.forEach((p) => console.log(`     - ${p.name}`));
+  console.log('');
+
+  // Full releases are checked for vulnerable packages before anything is
+  // deleted, built or uploaded.
+  await checkVulnerablePackages(metadata, discoveredProjects, context);
+
   // Handle Force Rebuild if enabled
   if (metadata.forceRebuild) {
     console.log('\n🔄 Force Rebuild enabled - deleting existing draft releases...');
@@ -74,13 +88,6 @@ export async function runBuildPack(
     console.log('   ✓ Draft releases deleted');
   }
   console.log();
-
-  // Discover all workspace projects
-  console.log('🔍 Discovering workspace projects...');
-  const discoveredProjects = await discoverProjects(context.workspaceRoot);
-  console.log(`   Found ${discoveredProjects.length} projects:`);
-  discoveredProjects.forEach((p) => console.log(`     - ${p.name}`));
-  console.log('');
 
   // Build project configurations from metadata (projects to pack/publish)
   const projectsToRelease = buildProjectConfigs(metadata, discoveredProjects, context);
@@ -319,6 +326,45 @@ export async function runBuildPack(
     releases,
     releaseIds,
   };
+}
+
+/**
+ * Release security check. Stops a full (non pre-release) release whose NuGet
+ * packages have a known vulnerability, unless the release PR's override box is
+ * ticked. Pre-releases are never checked.
+ *
+ * @throws VulnerablePackagesError when the check finds vulnerable packages, or
+ *   cannot check a project file
+ */
+async function checkVulnerablePackages(
+  metadata: PRMetadata,
+  discoveredProjects: Project[],
+  context: BuildPackContext,
+): Promise<void> {
+  const fullReleases = Object.values(metadata.projectsByPlaceholder)
+    .flat()
+    .filter((p) => p.prerelease === false);
+  if (fullReleases.length === 0) return;
+
+  if (metadata.allowVulnerablePackages) {
+    console.log(
+      `🔓 Security check skipped: "${VULNERABLE_PACKAGES_OVERRIDE_LABEL}" is ticked on the release PR\n`,
+    );
+    return;
+  }
+
+  const targets = discoveredProjects.filter((p) => fullReleases.some((r) => r.name === p.name));
+  console.log('🔒 Security check: vulnerable NuGet packages in full releases...');
+  const scan = await scanVulnerablePackages(targets, discoveredProjects, context.workspaceRoot);
+
+  if (scan.projectFiles.length === 0) {
+    console.log('   No .NET project files in the full-release projects\n');
+    return;
+  }
+  if (scan.vulnerable.length > 0 || scan.problems.length > 0) {
+    throw new VulnerablePackagesError(scan, VULNERABLE_PACKAGES_OVERRIDE_LABEL, context.prNumber);
+  }
+  console.log(`   ✓ No vulnerable packages in ${scan.projectFiles.length} project file(s)\n`);
 }
 
 /**

@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { extractPRMetadata, setReleaseIdsInPRBody } from './options.js';
+import {
+  extractPRMetadata,
+  securityCheckSection,
+  setReleaseIdsInPRBody,
+  VULNERABLE_PACKAGES_OVERRIDE_LABEL,
+} from './options.js';
 
 const body = `## Release from \`main\`
 
@@ -54,6 +59,37 @@ describe('extractPRMetadata', () => {
     const projects = extractPRMetadata(withIds).projectsByPlaceholder.MAIN;
     expect(projects[0].releaseId).toBeUndefined();
     expect(projects[1].releaseId).toBe(420876320);
+  });
+});
+
+describe('security check override', () => {
+  const withSection = body.replace('### Projects', `${securityCheckSection()}\n\n### Projects`);
+
+  it('is off when the body has no security check section', () => {
+    expect(extractPRMetadata(body).allowVulnerablePackages).toBe(false);
+  });
+
+  it('is off while the box create-release-pr wrote is unticked', () => {
+    expect(withSection).toContain(`- [ ] ${VULNERABLE_PACKAGES_OVERRIDE_LABEL}`);
+    expect(extractPRMetadata(withSection).allowVulnerablePackages).toBe(false);
+  });
+
+  it('is on once the box is ticked, and leaves Force Rebuild alone', () => {
+    const ticked = withSection
+      .replace(`- [ ] ${VULNERABLE_PACKAGES_OVERRIDE_LABEL}`, `- [x] ${VULNERABLE_PACKAGES_OVERRIDE_LABEL}`)
+      .replace('- [x] Force Rebuild', '- [ ] Force Rebuild');
+    const meta = extractPRMetadata(ticked);
+    expect(meta.allowVulnerablePackages).toBe(true);
+    expect(meta.forceRebuild).toBe(false);
+  });
+
+  it('survives the release id rewrite of the PR body', () => {
+    const ticked = withSection.replace(
+      `- [ ] ${VULNERABLE_PACKAGES_OVERRIDE_LABEL}`,
+      `- [X] ${VULNERABLE_PACKAGES_OVERRIDE_LABEL}`,
+    );
+    const rewritten = setReleaseIdsInPRBody(ticked, { '@idealsupply/other': 7 });
+    expect(extractPRMetadata(rewritten).allowVulnerablePackages).toBe(true);
   });
 });
 

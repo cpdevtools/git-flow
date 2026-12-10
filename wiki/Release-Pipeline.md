@@ -40,6 +40,8 @@ MAIN:
 ```
 
 - [ ] Force Rebuild
+
+- [ ] Release with vulnerable packages (skip the security check)
 ````
 
 `build-pack` and `publish-release` read this back. The versions that get built are the versions
@@ -48,6 +50,13 @@ recomputed against a branch that may have moved.
 
 Ticking **Force Rebuild** before merging deletes the existing draft releases first, discarding any
 partial work from an earlier attempt.
+
+The **Release with vulnerable packages** box is only there when the release contains a full
+(non pre-release) version of a project with NuGet packages. Ticking it lets that release through
+the [security check](#security-check-for-full-releases).
+
+Both boxes are read when the pull request is merged. The body is rewritten on every push to the
+source branch, so a box ticked before a later push has to be ticked again.
 
 The workflow uses a concurrency group per branch so that rapid pushes cancel redundant in-flight
 runs rather than racing to update the same pull request.
@@ -58,6 +67,26 @@ The `build-pack` job runs first.
 
 **Plugins are loaded once**, before anything is dispatched, so artifact types supplied by installed
 packages are available. See [Plugins](Plugins).
+
+<a id="security-check-for-full-releases"></a>
+**Full releases are checked for vulnerable NuGet packages.** Before anything is built, every project
+that is being released as a full (non pre-release) version has its `.csproj` files checked with
+`dotnet list package --vulnerable --include-transitive`: the same NuGet audit data that produces the
+`NU1901`–`NU1904` build warnings, for direct and transitive packages. If a package has a known
+vulnerability the job stops there — nothing is built, no draft is touched — and the log and job
+summary list each package with its version, severity and advisory.
+
+- **Pre-releases are never checked.** Vulnerable packages only show as build warnings there.
+- **To release anyway**, tick **Release with vulnerable packages** on the release pull request and
+  re-run the failed job. The box is read from the pull request each time the job runs, so it can be
+  ticked after the merge.
+- **To fix it instead**, update the packages on the source branch; the next release is checked again.
+- A project file that cannot be checked (restore fails, no .NET SDK on the runner, SDK older than
+  7.0.200) stops the release the same way. It is never counted as clean.
+- Projects without `.csproj` files are not affected.
+
+The advisory list is live data: a release that passed yesterday can be stopped today by a newly
+published advisory.
 
 **Completed projects are skipped.** For each project in the metadata, git-flow looks for a draft
 release tagged `{project}/v{version}` containing that project's `.artifact.yml`. If it is there, the
