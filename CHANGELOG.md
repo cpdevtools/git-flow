@@ -13,6 +13,13 @@ Package set since 2026-07-09: `git-flow`, `git-flow-cli`, `git-flow-deploy`, `gi
 
 ### Unreleased
 
+- **Security check for full releases.** build-pack checks the NuGet packages (direct and transitive)
+  of every project released as a full, non pre-release version, before anything is built, and stops
+  the release when one has a known vulnerability or cannot be checked. Pre-releases are not checked.
+  create-release-pr adds a **Release with vulnerable packages** box to the release PR of such a
+  release; ticking it (before the merge, or after it followed by a re-run of the failed job) lets
+  the release through. **Consumers:** live for every repository that uses the actions at `@main`;
+  the runner needs a .NET SDK 7.0.200 or newer and the same NuGet feed credentials the build uses.
 - **Releases are fetched by id, finalized before tagging** (#223). build-pack records each draft's
   release id in the release PR (`releaseId:` per project); publish-release and build-pack's resume
   check fetch it with `GET /releases/{id}` and fall back to the list scan only when the field is

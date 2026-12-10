@@ -76,8 +76,18 @@ vi.mock('./execute.js', () => ({
   })),
 }));
 
+vi.mock('./vulnerable-packages.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./vulnerable-packages.js')>()),
+  scanVulnerablePackages: vi.fn(async () => ({ projectFiles: [], vulnerable: [], problems: [] })),
+}));
+
 const { applyVersion, executePack, executeUpload } = await import('./execute.js');
-const { isArtifactUploaded, recordReleaseIds, resolveRelease } = await import('./github.js');
+const { deleteDraftRelease, isArtifactUploaded, recordReleaseIds, resolveRelease } = await import(
+  './github.js'
+);
+const { scanVulnerablePackages, VulnerablePackagesError } = await import(
+  './vulnerable-packages.js'
+);
 const { runBuildPack } = await import('./orchestrate.js');
 
 let discovered: Project[] = [];
@@ -91,9 +101,12 @@ function project(name: string, scripts: Record<string, string>): Project {
   } as unknown as Project;
 }
 
-function prBody(...projects: { name: string; version: string }[]): string {
+function prBody(...projects: { name: string; version: string; prerelease?: boolean }[]): string {
   const entries = projects
-    .map((p) => `    - name: ${p.name}\n      version: ${p.version}\n      prerelease: false`)
+    .map(
+      (p) =>
+        `    - name: ${p.name}\n      version: ${p.version}\n      prerelease: ${p.prerelease ?? false}`,
+    )
     .join('\n');
   return ['```yaml', 'MAIN:', '  projects:', entries, '```'].join('\n');
 }
@@ -239,5 +252,109 @@ describe('runBuildPack', () => {
 
     expect(executePack).not.toHaveBeenCalled();
     expect(result.failed.map((f) => f.project).sort()).toEqual(['@scope/lib', '@scope/svc']);
+  });
+
+  describe('security check', () => {
+    const api = '@idealsupply/products-api';
+    const csproj = 'projects/Api/src/Api.csproj';
+    const finding = {
+      project: api,
+      projectFile: csproj,
+      id: 'Microsoft.Bcl.Cryptography',
+      version: '10.0.2',
+      severity: 'High',
+      advisoryUrl: 'https://github.com/advisories/GHSA-jhxf-6qff-p2jg',
+      transitive: true,
+    };
+    const ticked = '\n\n- [x] Release with vulnerable packages (skip the security check)\n';
+
+    beforeEach(() => {
+      discovered = [
+        project(api, { 'github.actions.pack': 'gitflow pack' }),
+        project('@idealsupply/products', { 'github.actions.pack': 'gitflow pack' }),
+      ];
+    });
+
+    it('never checks a pre-release', async () => {
+      const result = await runBuildPack(
+        context,
+        prBody({ name: api, version: '1.3.0-rc.1', prerelease: true }),
+      );
+
+      expect(scanVulnerablePackages).not.toHaveBeenCalled();
+      expect(result.packed).toEqual([api]);
+    });
+
+    it('checks only the full-release projects of a mixed release', async () => {
+      await runBuildPack(
+        context,
+        prBody(
+          { name: api, version: '1.3.0' },
+          { name: '@idealsupply/products', version: '1.3.0-rc.1', prerelease: true },
+        ),
+      );
+
+      expect(scanVulnerablePackages).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(scanVulnerablePackages).mock.calls[0][0].map((p) => p.name)).toEqual([api]);
+    });
+
+    it('releases a full release whose packages are clean', async () => {
+      vi.mocked(scanVulnerablePackages).mockResolvedValueOnce({
+        projectFiles: [csproj],
+        vulnerable: [],
+        problems: [],
+      });
+
+      const result = await runBuildPack(context, prBody({ name: api, version: '1.3.0' }));
+
+      expect(result.packed).toEqual([api]);
+      expect(result.failed).toEqual([]);
+    });
+
+    it('stops a full release with a vulnerable package before anything is deleted or built', async () => {
+      vi.mocked(scanVulnerablePackages).mockResolvedValueOnce({
+        projectFiles: [csproj],
+        vulnerable: [finding],
+        problems: [],
+      });
+
+      const run = runBuildPack(
+        context,
+        `${prBody({ name: api, version: '1.3.0' })}\n\n- [x] Force Rebuild\n`,
+      );
+
+      await expect(run).rejects.toBeInstanceOf(VulnerablePackagesError);
+      await expect(run).rejects.toThrow(/Microsoft\.Bcl\.Cryptography 10\.0\.2 \(High, transitive\)/);
+      await expect(run).rejects.toThrow(/tick "Release with vulnerable packages" on pull request #7/);
+      expect(deleteDraftRelease).not.toHaveBeenCalled();
+      expect(applyVersion).not.toHaveBeenCalled();
+      expect(executePack).not.toHaveBeenCalled();
+      expect(executeUpload).not.toHaveBeenCalled();
+    });
+
+    it('stops a full release whose packages could not be checked', async () => {
+      vi.mocked(scanVulnerablePackages).mockResolvedValueOnce({
+        projectFiles: [csproj],
+        vulnerable: [],
+        problems: [{ project: api, projectFile: csproj, message: 'dotnet restore failed:\nNU1301' }],
+      });
+
+      const run = runBuildPack(context, prBody({ name: api, version: '1.3.0' }));
+
+      await expect(run).rejects.toThrow(/could not be checked/);
+      await expect(run).rejects.toThrow(/NU1301/);
+      expect(executePack).not.toHaveBeenCalled();
+    });
+
+    it('skips the check and releases when the override box is ticked', async () => {
+      const result = await runBuildPack(
+        context,
+        prBody({ name: api, version: '1.3.0' }) + ticked,
+      );
+
+      expect(scanVulnerablePackages).not.toHaveBeenCalled();
+      expect(result.packed).toEqual([api]);
+      expect(result.failed).toEqual([]);
+    });
   });
 });
