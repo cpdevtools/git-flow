@@ -10,6 +10,10 @@ A repository on git-flow is a pnpm workspace wired from the git-flow template
 `devutil` from ts-dev-utilities (running scripts, dependency pins, local checkouts) and syncpack
 (manifest consistency). This skill says which is which. How releases work is the `release` skill.
 
+`devutil` has its own skills, in the `cpdevtools-devutil` plugin this one depends on. Use them for
+anything past the summary here: `cpdevtools-devutil:run` (root scripts and what a green run means),
+`cpdevtools-devutil:dep-versions` (`deps.yml`) and `cpdevtools-devutil:dev-link` (`dev-local.yml`).
+
 ## 0. Applies when
 
 The repository has `.publish/versions.yml`. **The root `package.json` is the truth**: repositories
@@ -18,12 +22,12 @@ what the template ships.
 
 ## Who owns each `.publish/` file
 
-| File             | Read by                              | Change it with                                                          |
-| ---------------- | ------------------------------------ | ----------------------------------------------------------------------- |
-| `versions.yml`   | git-flow                             | `pnpm gitflow version`, never by hand (the `release` skill)             |
-| `registries.yml` | git-flow                             | an editor; `auth` is the name of an environment variable, never a token |
-| `deps.yml`       | `devutil dep-versions`, not git-flow | an editor, then `pnpm fix`                                              |
-| `dev-local.yml`  | `devutil dev-link`, not git-flow     | an editor, then `pnpm exec devutil dev-link link`                       |
+| File             | Read by                              | Change it with                                                                              |
+| ---------------- | ------------------------------------ | ------------------------------------------------------------------------------------------- |
+| `versions.yml`   | git-flow                             | `pnpm gitflow version`, never by hand (the `release` skill)                                 |
+| `registries.yml` | git-flow                             | an editor; `auth` is the name of an environment variable, never a token                     |
+| `deps.yml`       | `devutil dep-versions`, not git-flow | an editor, then `pnpm fix` (the `cpdevtools-devutil:dep-versions` skill)                    |
+| `dev-local.yml`  | `devutil dev-link`, not git-flow     | an editor, then `pnpm exec devutil dev-link link` (the `cpdevtools-devutil:dev-link` skill) |
 
 ## Root scripts
 
