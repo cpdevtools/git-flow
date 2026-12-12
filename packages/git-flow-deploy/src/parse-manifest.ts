@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { parse } from 'yaml';
-import type { DeployManifest } from './types.js';
+import type { DeployJob, DeployManifest } from './types.js';
 
 function validateSharedStorageEntry(entry: unknown, index: number): string {
   if (typeof entry !== 'string') {
@@ -35,6 +35,43 @@ function validateSeedStorageEntry(entry: unknown, index: number): { from: string
     }
   }
   return { from: from as string, to: to as string };
+}
+
+const JOB_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+// What a docker service name may hold; it reaches `docker service inspect`.
+const SWARM_SERVICE = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
+
+function validateJob(entry: unknown, index: number): DeployJob {
+  if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+    throw new Error(
+      `deploy.yml jobs[${index}] must be an object with name, deployCommand and swarmService`,
+    );
+  }
+  const { name, deployCommand, swarmService } = entry as Record<string, unknown>;
+  for (const [key, value] of [
+    ['name', name],
+    ['deployCommand', deployCommand],
+    ['swarmService', swarmService],
+  ] as const) {
+    if (typeof value !== 'string' || value.trim() === '') {
+      throw new Error(`deploy.yml jobs[${index}].${key} must be a non-empty string`);
+    }
+  }
+  if (!JOB_NAME.test(name as string)) {
+    throw new Error(
+      `deploy.yml jobs[${index}].name must be lowercase kebab-case: ${String(name)}`,
+    );
+  }
+  if (!SWARM_SERVICE.test(swarmService as string)) {
+    throw new Error(
+      `deploy.yml jobs[${index}].swarmService is not a swarm service name: ${String(swarmService)}`,
+    );
+  }
+  return {
+    name: name as string,
+    deployCommand: deployCommand as string,
+    swarmService: swarmService as string,
+  };
 }
 
 /**
@@ -126,6 +163,21 @@ export async function parseDeployYml(path: string): Promise<DeployManifest> {
       throw new Error(`deploy.yml seedStorage must be an array of { from, to } objects`);
     }
     manifest.seedStorage = (raw['seedStorage'] as unknown[]).map(validateSeedStorageEntry);
+  }
+
+  if (raw['jobs'] !== undefined && raw['jobs'] !== null) {
+    if (!Array.isArray(raw['jobs'])) {
+      throw new Error(
+        `deploy.yml jobs must be an array of { name, deployCommand, swarmService } objects`,
+      );
+    }
+    const jobs = (raw['jobs'] as unknown[]).map(validateJob);
+    const seen = new Set<string>();
+    for (const job of jobs) {
+      if (seen.has(job.name)) throw new Error(`deploy.yml jobs lists '${job.name}' twice`);
+      seen.add(job.name);
+    }
+    if (jobs.length > 0) manifest.jobs = jobs;
   }
 
   return manifest;

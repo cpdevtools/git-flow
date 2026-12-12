@@ -24,6 +24,7 @@ import {
   prepareSeedStorage,
   prepareStorageMigrations,
   runDeploy,
+  runDeployJobs,
   deploymentSlot,
   slotStack,
 } from '@cpdevtools/git-flow-deploy';
@@ -301,6 +302,27 @@ export class DeployController {
           this.store.finish(record, 1);
           this.logger.error(
             `Deploy failed (seed): ${repo} release ${releaseId} — ${(err as Error).message}`,
+          );
+          return;
+        }
+      }
+
+      // ── Jobs: run to completion before anything is replaced ────────────────
+      // A failed job (e.g. a database migration) stops the deploy before a
+      // mode-change teardown or deployCommand, so the running version is
+      // untouched.
+      const deployJobs = (manifest as DeployManifest).jobs ?? [];
+      if (deployJobs.length > 0) {
+        const jobs = await runDeployJobs(
+          { jobs: deployJobs },
+          workDir,
+          (line) => this.store.appendLine(record, line),
+          { env },
+        );
+        if (!jobs.ok) {
+          this.store.finish(record, 1);
+          this.logger.error(
+            `Deploy failed (job ${jobs.failed?.name}): ${repo} release ${releaseId}`,
           );
           return;
         }

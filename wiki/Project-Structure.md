@@ -143,8 +143,15 @@ The ordering is "most local wins": a project that needs a custom stack file drop
 packages/api/
 └── .deploy/
     └── swarm/
-        └── stack.yml
+        ├── stack.yml
+        ├── stack.production.yml   merged when DEPLOY_STACK_ENV=production
+        └── jobs/
+            └── migrate.yml        run to completion before each deploy
 ```
+
+A `swarm` bundle may carry jobs — one-shot services such as database migrations — in `jobs/`; the
+gateway runs them before the service and stops the deploy if one fails. See
+[Jobs before the deploy](Deployment#jobs-before-the-deploy).
 
 Files in the bundle are rendered with the deploy tokens — `@{ SERVICE }`, `@{ STACK }`,
 `@{ VERSION }`, `@{ MAJOR }` and others — so identity values can appear in YAML keys where runtime

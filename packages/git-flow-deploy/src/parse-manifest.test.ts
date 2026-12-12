@@ -203,4 +203,49 @@ describe('parseDeployYml', () => {
       expect(manifest.versioning).toBeUndefined();
     });
   });
+  describe('jobs', () => {
+    const JOB = (name: string) =>
+      `  - name: ${name}\n    deployCommand: ./job-${name}.sh\n    swarmService: shop_svc_${name}\n`;
+
+    it('parses the jobs in the order listed', async () => {
+      const path = await write(VALID_BASE + 'jobs:\n' + JOB('migrate') + JOB('seed'));
+      const manifest = await parseDeployYml(path);
+      expect(manifest.jobs).toEqual([
+        { name: 'migrate', deployCommand: './job-migrate.sh', swarmService: 'shop_svc_migrate' },
+        { name: 'seed', deployCommand: './job-seed.sh', swarmService: 'shop_svc_seed' },
+      ]);
+    });
+
+    it('leaves jobs undefined when absent or empty', async () => {
+      expect((await parseDeployYml(await write(VALID_BASE))).jobs).toBeUndefined();
+      expect((await parseDeployYml(await write(VALID_BASE + 'jobs: []\n'))).jobs).toBeUndefined();
+    });
+
+    it('throws when jobs is not an array', async () => {
+      const path = await write(VALID_BASE + 'jobs: migrate\n');
+      await expect(parseDeployYml(path)).rejects.toThrow(/jobs must be an array/);
+    });
+
+    it('throws when a job is missing a field', async () => {
+      const path = await write(VALID_BASE + 'jobs:\n  - name: migrate\n    deployCommand: x\n');
+      await expect(parseDeployYml(path)).rejects.toThrow(/jobs\[0\]\.swarmService/);
+    });
+
+    it('throws when a job name is not lowercase kebab-case', async () => {
+      const path = await write(VALID_BASE + 'jobs:\n' + JOB('Migrate_DB'));
+      await expect(parseDeployYml(path)).rejects.toThrow(/lowercase kebab-case/);
+    });
+
+    it('throws when a swarmService is not a service name', async () => {
+      const path = await write(
+        VALID_BASE + 'jobs:\n  - name: migrate\n    deployCommand: x\n    swarmService: "a; rm -rf /"\n',
+      );
+      await expect(parseDeployYml(path)).rejects.toThrow(/not a swarm service name/);
+    });
+
+    it('throws when a job is listed twice', async () => {
+      const path = await write(VALID_BASE + 'jobs:\n' + JOB('migrate') + JOB('migrate'));
+      await expect(parseDeployYml(path)).rejects.toThrow(/'migrate' twice/);
+    });
+  });
 });

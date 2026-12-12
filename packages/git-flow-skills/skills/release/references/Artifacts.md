@@ -100,6 +100,10 @@ otherwise publish successfully and then fail verification.
 The image itself is built by the project's `github.actions.build`, usually stamping
 `${PROJECT_VERSION}` as a tag.
 
+A `swarm` bundle can also carry jobs — one-shot services in `.deploy/swarm/jobs/`, such as
+database migrations from a second image — that the gateway runs to completion before the service
+is deployed. See [Jobs before the deploy](Deployment.md#jobs-before-the-deploy).
+
 A push that fails with a transient registry error (rate limit, 5xx, network) is retried with
 backoff. On ghcr, the first push to a package that does not exist yet is refused with `denied` and
 creates the package as a side effect, so a `denied` from ghcr is retried once, after a short delay.
