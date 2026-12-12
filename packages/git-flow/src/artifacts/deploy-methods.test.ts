@@ -13,8 +13,10 @@ import {
   pagesSlotPath,
   SWARM_DEPLOY_COMMAND,
   SWARM_JOB_DEPLOY_COMMAND,
+  swarmJobDeployCommand,
   type DeployMethodContext,
 } from './deploy-methods.js';
+import { deployContext, renderDeployTemplates } from '../build-pack/execute.js';
 
 let dir: string;
 
@@ -132,6 +134,191 @@ describe('docker.swarm generateDeployYml', () => {
   it('pins the image to the release version via .env', async () => {
     await getDeployMethod('docker-image', 'swarm')!.generateDeployYml(ctx('swarm'));
     expect(await readEnv()).toBe('DEPLOY_IMAGE_TAG=2.3.5\n');
+  });
+});
+
+describe('docker.swarm jobs', () => {
+  const jobYml = (key: string, mode = 'replicated-job') =>
+    `services:\n  ${key}:\n    image: ghcr.io/org/svc-migrations:\${DEPLOY_IMAGE_TAG}\n` +
+    `    deploy:\n      mode: ${mode}\n      restart_policy:\n        condition: none\n`;
+
+  async function writeJob(file: string, content: string): Promise<void> {
+    await mkdir(join(dir, 'jobs'), { recursive: true });
+    await writeFile(join(dir, 'jobs', file), content);
+  }
+
+  const generate = (stack?: string) =>
+    getDeployMethod('docker-image', 'swarm')!.generateDeployYml(ctx('swarm', 'major', stack));
+
+  it('lists no jobs when the bundle has no jobs/ folder', async () => {
+    await generate();
+    expect(await readDeployYml()).not.toHaveProperty('jobs');
+  });
+
+  it('lists each jobs/<name>.yml in name order, leaving out the env overlays', async () => {
+    await writeJob('seed.yml', jobYml("'@{ SERVICE_ID }_seed'"));
+    await writeJob('migrate.yml', jobYml("'@{ SERVICE_ID }_migrate'"));
+    await writeJob('migrate.production.yml', "services:\n  '@{ SERVICE_ID }_migrate':\n    environment: {}\n");
+    await writeJob('README.md', 'not a job');
+    await generate();
+    const m = await readDeployYml();
+    expect(m.jobs).toEqual([
+      {
+        name: 'migrate',
+        deployCommand: swarmJobDeployCommand('migrate'),
+        swarmService: '@{ STACK_SERVICE_ID }_migrate',
+      },
+      {
+        name: 'seed',
+        deployCommand: swarmJobDeployCommand('seed'),
+        swarmService: '@{ STACK_SERVICE_ID }_seed',
+      },
+    ]);
+    // The service's own deploy is unchanged.
+    expect(m.deployCommand).toBe(SWARM_DEPLOY_COMMAND);
+    expect(m.swarmService).toBe('@{ STACK_SERVICE_ID }');
+  });
+
+  it('shared stack: teardown also removes the job services, tolerating ones never created', async () => {
+    await writeJob('migrate.yml', jobYml("'@{ SERVICE_ID }_migrate'"));
+    await writeJob('seed.yml', jobYml("'@{ SERVICE_ID }_seed'"));
+    await generate('webservice');
+    expect((await readDeployYml()).teardownCommand).toBe(
+      'docker service rm @{ STACK_SERVICE_ID } && ' +
+        '(docker service rm @{ STACK_SERVICE_ID }_migrate @{ STACK_SERVICE_ID }_seed >/dev/null 2>&1 || true)',
+    );
+  });
+
+  it('own stack: removing the stack removes the jobs with it', async () => {
+    await writeJob('migrate.yml', jobYml("'@{ SERVICE_ID }_migrate'"));
+    await generate();
+    expect((await readDeployYml()).teardownCommand).toBe('docker stack rm @{ STACK }');
+  });
+
+  it('job deployCommand: deploys jobs/<name>.yml into the stack and re-runs an existing job once', () => {
+    const command = swarmJobDeployCommand('migrate');
+    expect(command).toContain('set -a && . ./.env && set +a');
+    expect(command).toContain('docker login ghcr.io -u token --password-stdin');
+    expect(command).toContain('STACK_FILES="-c jobs/migrate.yml"');
+    expect(command).toContain(
+      'if docker service inspect @{ STACK_SERVICE_ID }_migrate >/dev/null 2>&1; then PRE=1; else PRE=0; fi;',
+    );
+    expect(command).toContain(
+      'docker stack deploy --with-registry-auth $STACK_FILES @{ STACK } || exit 1;',
+    );
+    expect(command).toContain(
+      'if [ "$PRE" = 1 ]; then docker service update --force --detach @{ STACK_SERVICE_ID }_migrate || exit 1; fi',
+    );
+  });
+
+  it('job deployCommand: merges the env overlay only when the bundle has it', () => {
+    const command = swarmJobDeployCommand('migrate');
+    expect(command).toContain(
+      'if [ -n "$DEPLOY_STACK_ENV" ] && [ -f "jobs/migrate.$DEPLOY_STACK_ENV.yml" ]; then ' +
+        'STACK_FILES="$STACK_FILES -c jobs/migrate.$DEPLOY_STACK_ENV.yml"; fi;',
+    );
+    expect(command).not.toContain('not found in bundle');
+  });
+
+  it('renders the job names at pack time: service key, swarm service and commands agree', async () => {
+    await writeJob('migrate.yml', jobYml("'@{ SERVICE_ID }_migrate'"));
+    await generate('webservice');
+    await renderDeployTemplates(dir, deployContext('@org/svc', '2.3.5', 'major', 'webservice'));
+    const m = await readDeployYml();
+    const [entry] = m.jobs as { deployCommand: string; swarmService: string }[];
+    expect(entry!.swarmService).toBe('webservice_svc_v2_migrate');
+    expect(entry!.deployCommand).toContain('docker service inspect webservice_svc_v2_migrate ');
+    expect(entry!.deployCommand).toContain('$STACK_FILES webservice || exit 1');
+    const job = parse(await readFile(join(dir, 'jobs', 'migrate.yml'), 'utf-8')) as {
+      services: Record<string, unknown>;
+    };
+    // docker stack deploy names it <stack>_<key>: the swarmService above.
+    expect(Object.keys(job.services)).toEqual(['svc_v2_migrate']);
+  });
+
+  it.each([
+    ['Migrate.yml', "'@{ SERVICE_ID }_Migrate'", /lowercase kebab-case/],
+    ['db_migrate.yml', "'@{ SERVICE_ID }_db_migrate'", /lowercase kebab-case/],
+  ])('refuses a job named %s', async (file, key, error) => {
+    await writeJob(file, jobYml(key));
+    await expect(generate()).rejects.toThrow(error);
+  });
+
+  it('refuses a job file without exactly one service', async () => {
+    await writeJob(
+      'migrate.yml',
+      jobYml("'@{ SERVICE_ID }_migrate'") + "  '@{ SERVICE_ID }_other':\n    image: x\n",
+    );
+    await expect(generate()).rejects.toThrow(
+      /jobs\/migrate.yml must hold exactly one service, keyed '@\{ SERVICE_ID \}_migrate'; it has 2/,
+    );
+    await writeJob('migrate.yml', 'services: {}\n');
+    await expect(generate()).rejects.toThrow(/it has 0/);
+  });
+
+  it('refuses a service keyed other than @{ SERVICE_ID }_<name>', async () => {
+    await writeJob('migrate.yml', jobYml('migrations'));
+    await expect(generate()).rejects.toThrow(
+      /jobs\/migrate.yml: the service must be keyed '@\{ SERVICE_ID \}_migrate', not 'migrations'/,
+    );
+  });
+
+  it('refuses a job service that is not deploy.mode: replicated-job', async () => {
+    await writeJob('migrate.yml', jobYml("'@{ SERVICE_ID }_migrate'", 'global-job'));
+    await expect(generate()).rejects.toThrow(
+      /jobs\/migrate.yml: the service needs deploy.mode: replicated-job, not global-job/,
+    );
+  });
+
+  it('explains an unquoted @{ } key', async () => {
+    await writeJob('migrate.yml', jobYml('@{ SERVICE_ID }_migrate'));
+    await expect(generate()).rejects.toThrow(/jobs\/migrate.yml is not valid YAML.*must be quoted/s);
+  });
+
+  it('refuses an overlay with no job of its name', async () => {
+    await writeJob('migrate.yml', jobYml("'@{ SERVICE_ID }_migrate'"));
+    await writeJob('migrat.production.yml', 'services: {}\n');
+    await expect(generate()).rejects.toThrow(
+      /jobs\/migrat.production.yml is an overlay of a job 'migrat', but there is no jobs\/migrat.yml/,
+    );
+  });
+
+  it('refuses an overlay that adds another service', async () => {
+    await writeJob('migrate.yml', jobYml("'@{ SERVICE_ID }_migrate'"));
+    await writeJob('migrate.production.yml', 'services:\n  other:\n    image: x\n');
+    await expect(generate()).rejects.toThrow(/may only change the job's own service.*other/);
+  });
+});
+
+describe('docker.swarm copyFiles', () => {
+  let src: string;
+
+  beforeEach(async () => {
+    src = await mkdtemp(join(tmpdir(), 'deploy-methods-src-'));
+    await writeFile(join(src, 'stack.yml'), 'services: {}\n');
+    await mkdir(join(src, 'jobs'));
+    await writeFile(join(src, 'jobs', 'migrate.yml'), 'services: {}\n');
+    await writeFile(join(src, 'jobs', 'migrate.production.yml'), 'services: {}\n');
+  });
+
+  afterEach(async () => {
+    await rm(src, { recursive: true, force: true });
+  });
+
+  it('copies the jobs/ folder with its overlays into the bundle', async () => {
+    await getDeployMethod('docker-image', 'swarm')!.copyFiles({ ...ctx('swarm'), projectCwd: src });
+    expect(existsSync(join(dir, 'stack.yml'))).toBe(true);
+    expect(existsSync(join(dir, 'jobs', 'migrate.yml'))).toBe(true);
+    expect(existsSync(join(dir, 'jobs', 'migrate.production.yml'))).toBe(true);
+  });
+
+  it('swarm-job bundles leave jobs/ out: jobs belong to a swarm service', async () => {
+    await getDeployMethod('docker-image', 'swarm-job')!.copyFiles({
+      ...ctx('swarm-job'),
+      projectCwd: src,
+    });
+    expect(existsSync(join(dir, 'stack.yml'))).toBe(true);
+    expect(existsSync(join(dir, 'jobs'))).toBe(false);
   });
 });
 
