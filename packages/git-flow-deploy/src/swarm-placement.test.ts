@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   checkSwarmPlacement,
   describePlacementCheck,
@@ -8,6 +11,7 @@ import {
   parseNodeInspect,
   parseStackConfig,
   STACK_CONFIG_COMMAND,
+  jobConfigCommand,
   type StackService,
   type SwarmNode,
 } from './swarm-placement.js';
@@ -294,6 +298,96 @@ describe('checkSwarmPlacement', () => {
     });
     expect(check.ok).toBe(false);
     expect(check.error).toMatch(/not a swarm manager/);
+  });
+});
+
+describe('checkSwarmPlacement with jobs', () => {
+  let bundle: string;
+  const inspectJson = (ns: SwarmNode[]) =>
+    JSON.stringify(
+      ns.map((n) => ({
+        ID: n.id,
+        Spec: { Role: n.role, Availability: n.availability, Labels: n.labels },
+        Description: { Hostname: n.hostname },
+        Status: { State: n.status },
+      })),
+    );
+  const nodes = [...managers, ...workers(['ready', 'active'])];
+  const docker: DockerRunner = (args) =>
+    args[1] === 'ls'
+      ? { status: 0, stdout: nodes.map((n) => n.id).join('\n') + '\n', stderr: '' }
+      : { status: 0, stdout: inspectJson(nodes), stderr: '' };
+  const stack = 'services:\n  svc:\n    deploy:\n      replicas: 1\n';
+  const jobOn = (constraint: string) =>
+    `services:\n  svc_migrate:\n    deploy:\n      mode: replicated-job\n      placement:\n        constraints: [${constraint}]\n`;
+
+  beforeEach(() => {
+    bundle = mkdtempSync(join(tmpdir(), 'placement-jobs-'));
+    mkdirSync(join(bundle, 'jobs'));
+    writeFileSync(join(bundle, 'jobs', 'migrate.yml'), 'services: {}\n');
+  });
+
+  afterEach(() => {
+    rmSync(bundle, { recursive: true, force: true });
+  });
+
+  it('renders each job file the bundle has and judges its service with the stack', () => {
+    const commands: string[] = [];
+    const check = checkSwarmPlacement({
+      workDir: bundle,
+      // 'seed' has no file in the bundle (a hand-written deploy.yml): skipped.
+      jobs: [{ name: 'migrate' }, { name: 'seed' }],
+      docker,
+      shell: (command) => {
+        commands.push(command);
+        return {
+          status: 0,
+          stdout: command === STACK_CONFIG_COMMAND ? stack : jobOn('node.role == worker'),
+          stderr: '',
+        };
+      },
+    });
+    expect(commands).toEqual([STACK_CONFIG_COMMAND, jobConfigCommand('migrate')]);
+    expect(check.ok).toBe(true);
+    expect(check.services.map((p) => p.service.name)).toEqual(['svc', 'svc_migrate']);
+  });
+
+  it('refuses the deploy when no node can run a job', () => {
+    const check = checkSwarmPlacement({
+      workDir: bundle,
+      jobs: [{ name: 'migrate' }],
+      docker,
+      shell: (command) => ({
+        status: 0,
+        stdout: command === STACK_CONFIG_COMMAND ? stack : jobOn('node.labels.db == true'),
+        stderr: '',
+      }),
+    });
+    expect(check.ok).toBe(false);
+    expect(check.blocked.map((p) => p.service.name)).toEqual(['svc_migrate']);
+  });
+
+  it('fails closed when a job file cannot be rendered', () => {
+    const check = checkSwarmPlacement({
+      workDir: bundle,
+      jobs: [{ name: 'migrate' }],
+      docker,
+      shell: (command) =>
+        command === STACK_CONFIG_COMMAND
+          ? { status: 0, stdout: stack, stderr: '' }
+          : { status: 1, stdout: '', stderr: 'undefined network' },
+    });
+    expect(check.ok).toBe(false);
+    expect(check.error).toBe('docker stack config failed for job migrate: undefined network');
+  });
+
+  it('merges the job overlay only when it exists', () => {
+    const command = jobConfigCommand('migrate');
+    expect(command).toContain('STACK_FILES="-c jobs/migrate.yml"');
+    expect(command).toContain(
+      'if [ -n "$DEPLOY_STACK_ENV" ] && [ -f "jobs/migrate.$DEPLOY_STACK_ENV.yml" ]; then',
+    );
+    expect(command).not.toContain('exit 1');
   });
 });
 
