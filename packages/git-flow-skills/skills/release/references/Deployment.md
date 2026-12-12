@@ -122,14 +122,15 @@ Dispatching starts one run of the chosen environment's workflow per selected rel
 Each artifact that declares `deploy:` produces one `deploy-<method>.zip` per method, attached to the
 GitHub Release. Every bundle contains a `deploy.yml` manifest.
 
-| Field                                  | Set by                            | Meaning                                    |
-| -------------------------------------- | --------------------------------- | ------------------------------------------ |
-| `deployCommand`                        | the method handler or your bundle | **Required.** The command the gateway runs |
-| `teardownCommand`                      | the method handler                | Used when a deployment's mode changes      |
-| `name`, `version`, `repo`, `releaseId` | git-flow                          | Identity of what is being deployed         |
-| `method`, `slot`, `versioning`         | git-flow                          | Filled in if the bundle did not set them   |
-| `service`, `stack`                     | artifact keys or defaults         | Identity used for names and storage paths  |
-| `sharedStorage`, `seedStorage`         | artifact keys                     | Directories that persist or are seeded     |
+| Field                                  | Set by                             | Meaning                                                                                 |
+| -------------------------------------- | ---------------------------------- | --------------------------------------------------------------------------------------- |
+| `deployCommand`                        | the method handler or your bundle  | **Required.** The command the gateway runs                                              |
+| `teardownCommand`                      | the method handler                 | Used when a deployment's mode changes                                                   |
+| `name`, `version`, `repo`, `releaseId` | git-flow                           | Identity of what is being deployed                                                      |
+| `method`, `slot`, `versioning`         | git-flow                           | Filled in if the bundle did not set them                                                |
+| `service`, `stack`                     | artifact keys or defaults          | Identity used for names and storage paths                                               |
+| `sharedStorage`, `seedStorage`         | artifact keys                      | Directories that persist or are seeded                                                  |
+| `jobs`                                 | the `swarm` handler or your bundle | Jobs run before `deployCommand` — see [Jobs before the deploy](#jobs-before-the-deploy) |
 
 Pack fails if `deploy.yml` is missing or has no `deployCommand`.
 
@@ -204,6 +205,65 @@ would collide with the first.
 A project overrides or replaces a method by dropping files in `.deploy/<method>/`, adding a
 `github.actions.pack-deploy-<method>` script, or installing a [plugin](Plugins.md). See
 [Project Structure](Project-Structure.md).
+
+### Jobs before the deploy
+
+A `swarm` service can have **jobs**: one-shot services, such as database migrations, that run to
+completion before the service itself is deployed. Each job is a stack file in the bundle's `jobs/`
+folder — `.deploy/swarm/jobs/<name>.yml`, or `jobs/<name>.yml` beside `stack.yml` when the handler
+copies the files:
+
+```
+packages/service/
+└── .deploy/
+    └── swarm/
+        ├── stack.yml
+        └── jobs/
+            ├── migrate.yml
+            └── migrate.production.yml
+```
+
+```yaml
+# jobs/migrate.yml
+services:
+  '@{ SERVICE_ID }_migrate':
+    image: ghcr.io/org/service-migrations:${DEPLOY_IMAGE_TAG}
+    deploy:
+      mode: replicated-job
+      restart_policy:
+        condition: none
+```
+
+- **`<name>`** is lowercase kebab-case.
+- **The file holds exactly one service**, keyed `'@{ SERVICE_ID }_<name>'` (quoted: a YAML key
+  cannot start with `@`), with `deploy.mode: replicated-job`. It is deployed into the service's
+  stack, so its swarm service is `@{ STACK_SERVICE_ID }_<name>`.
+- **`jobs/<name>.<env>.yml`** is merged over the job when `DEPLOY_STACK_ENV` names that
+  environment. Unlike a missing `stack.<env>.yml`, a missing job overlay is not an error: most jobs
+  need no per-environment settings. An overlay may change only its job's own service.
+
+Pack checks all of this and fails naming the file. The generated `deploy.yml` lists the jobs in name
+order, each with the command that starts it and the service to wait on:
+
+```yaml
+jobs:
+  - name: migrate
+    deployCommand: … docker stack deploy --with-registry-auth -c jobs/migrate.yml … webservice …
+    swarmService: webservice_service_migrate
+```
+
+A job's command is the `swarm-job` command for that one file: `.env` sourced, a registry login,
+`docker stack deploy` of `jobs/<name>.yml` (and its overlay) into the stack, then a forced update
+when the job's service already existed, so every deploy runs it again. A bundle that brings its own
+`deploy.yml` may list its own `jobs`; the gateway validates them like any other field.
+
+On the deploy side the gateway runs the jobs **after the placement check and storage preparation
+and before `deployCommand`**, one at a time, each waited on until its tasks have exited. The first
+job that fails — its command exits non-zero, or its tasks fail or time out — stops the deploy:
+`deployCommand` is not run, a mode-change teardown has not happened, and the running version is
+left as it was. The placement check covers the job files too, so a job no node can run fails before
+anything starts. On a mode change out of a shared stack, the teardown removes the job services with
+the service. A bundle without `jobs` deploys exactly as before.
 
 ### `gh-pages` (static-site)
 
@@ -282,7 +342,9 @@ git-flow ships two pieces for this:
 
 - **`@cpdevtools/git-flow-deploy`** — the framework-free core: manifest parsing, HMAC, bundle fetch,
   shared storage, slots, swarm rollout, repository rules.
-- **`@cpdevtools/git-flow-deploy-cli`** — the `deploy-gateway` CLI, run on the host.
+- **`@cpdevtools/git-flow-deploy-cli`** — the `deploy-gateway` CLI, run on the host. `deploy-gateway
+run` runs a bundle's [jobs](#jobs-before-the-deploy) (`runDeployJobs` in the core) before its
+  `deployCommand`, and exits 1 without deploying when one fails.
 
 **`@cpdevtools/git-flow-deploy-service`** is a reference gateway built on the core. It is a working
 example rather than an operated product; a real deployment can use it, wrap the CLI, or implement
