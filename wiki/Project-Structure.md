@@ -146,8 +146,8 @@ packages/api/
         └── stack.yml
 ```
 
-Files in the bundle are rendered with the deploy tokens — `{{SERVICE}}`, `{{STACK}}`,
-`{{VERSION}}`, `{{MAJOR}}` and others — so identity values can appear in YAML keys where runtime
+Files in the bundle are rendered with the deploy tokens — `@{ SERVICE }`, `@{ STACK }`,
+`@{ VERSION }`, `@{ MAJOR }` and others — so identity values can appear in YAML keys where runtime
 environment interpolation cannot reach. See [Deployment](Deployment).
 
 ## A worked set

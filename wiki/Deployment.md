@@ -154,14 +154,19 @@ already running, so it is refused rather than attempted.
 Every text file in the bundle is rendered with the deployment's identity, so these values can appear
 in YAML keys and other places runtime environment interpolation cannot reach:
 
-| Token                      | Value                                                     |
-| -------------------------- | --------------------------------------------------------- |
-| `{{SERVICE}}`              | Unscoped package name, or the `service` override          |
-| `{{SERVICE_ID}}`           | `SERVICE`, suffixed `_v<major>` under `versioning: major` |
-| `{{STACK}}`                | Package scope, or the `stack` override                    |
-| `{{STACK_SERVICE_ID}}`     | What docker names the running service                     |
-| `{{STACK_SERVICE}}`        | The same, without the version — stable across majors      |
-| `{{VERSION}}`, `{{MAJOR}}` | The release version and its major                         |
+| Token                        | Value                                                     |
+| ---------------------------- | --------------------------------------------------------- |
+| `@{ SERVICE }`               | Unscoped package name, or the `service` override          |
+| `@{ SERVICE_ID }`            | `SERVICE`, suffixed `_v<major>` under `versioning: major` |
+| `@{ STACK }`                 | Package scope, or the `stack` override                    |
+| `@{ STACK_SERVICE_ID }`      | What docker names the running service                     |
+| `@{ STACK_SERVICE }`         | The same, without the version — stable across majors      |
+| `@{ VERSION }`, `@{ MAJOR }` | The release version and its major                         |
+
+The delimiters are `@{ … }` for a value, `@% … %@` for a block and `@# … #@` for a comment. They
+are deliberately not `{{ }}` or `${ }`: a rendered stack file still has to carry literal `${VAR}`
+references for `docker stack deploy` to interpolate on the host, and those must pass through
+untouched.
 
 Files that are payload rather than templates — a built site, vendored assets — are excluded with
 `templateIgnore`, a list of bundle-relative globs (`**` spans directories, `*` and `?` do not).
@@ -179,9 +184,20 @@ happens to contain a delimiter.
 
 ## Deploy methods
 
-`compose` and `swarm` ship with git-flow, for both `docker-image` and `docker-service`. A method is
-resolved per artifact type — `swarm` for a `docker-image` is a different registration from `swarm`
-for anything else, because the two would not do the same thing.
+These ship with git-flow:
+
+| Method      | For                              | What the deploy does                                                    | Parallel majors |
+| ----------- | -------------------------------- | ----------------------------------------------------------------------- | --------------- |
+| `compose`   | `docker-image`, `docker-service` | Brings the compose project up                                           | yes             |
+| `swarm`     | `docker-image`, `docker-service` | `docker stack deploy`, then waits for the rolling update to converge    | yes             |
+| `swarm-job` | `docker-image`, `docker-service` | The same bundle as `swarm`, but waits for a one-shot job's tasks to end | yes             |
+| `node`      | `npm`                            | Installs the package on the host and restarts it under pm2              | no              |
+| `gh-pages`  | `static-site`                    | Pushes the site to the `gh-pages` branch — see below                    | yes             |
+
+A method is resolved per artifact type — `swarm` for a `docker-image` is a different registration
+from `swarm` for anything else, because the two would not do the same thing. `node` is
+singleton-only: the pm2 process identity and the port it binds are the author's, so a second major
+would collide with the first.
 
 A project overrides or replaces a method by dropping files in `.deploy/<method>/`, adding a
 `github.actions.pack-deploy-<method>` script, or installing a [plugin](Plugins). See

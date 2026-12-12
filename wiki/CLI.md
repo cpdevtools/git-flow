@@ -22,21 +22,26 @@ pnpm gitflow --help
 
 ## `gitflow version`
 
-Interactively set a version key in `.publish/versions.yml` and commit the change.
+Set a version key in `.publish/versions.yml` and commit the change. It prompts for the next version
+unless one is given.
 
 ```bash
 gitflow version
 gitflow version --key MAIN
+gitflow version 2.1.0-beta.23 --key MAIN
 gitflow version --key MAIN --no-commit
 ```
 
-| Flag           | Meaning                                  |
-| -------------- | ---------------------------------------- |
-| `--key <NAME>` | Choose the version key without prompting |
-| `--no-commit`  | Write the file, leave the commit to you  |
+| Argument / flag | Meaning                                                                             |
+| --------------- | ----------------------------------------------------------------------------------- |
+| `[version]`     | Set this version without prompting. Must be one the prompt would offer and allow    |
+| `--key <NAME>`  | Choose the version key without prompting. Required with `[version]` if several keys |
+| `--no-commit`   | Write the file, leave the commit to you                                             |
 
-It offers only legal next versions and will not offer one that collides with an existing tag. See
-[Versioning](Versioning).
+It offers only legal next versions and will not offer one that collides with an existing tag. A
+version given as an argument is held to the same list: one that is not a legal next step, or is
+already released, is refused with the versions that can be used. With `[version]` and `--key` the
+command is fully non-interactive. See [Versioning](Versioning).
 
 ---
 

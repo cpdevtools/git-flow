@@ -1,16 +1,22 @@
 /**
- * gitflow version
+ * gitflow version [version]
  *
- * Interactive version-key setter. Reads versions.yml, presents branch-aware
- * semver bump options (filtered against existing git tags), writes the chosen
- * version back, and commits.
+ * Version-key setter. Reads versions.yml, works out the legal next versions
+ * (filtered against existing git tags), writes the chosen one back, and commits.
+ *
+ * With no argument it prompts. Given a version it takes that one without
+ * prompting, but only if it is a version the prompt would have offered and
+ * allowed: the argument is a way to answer the prompt, not a way around it.
+ *
+ * Args:
+ *   version          The version to set. Must be one of the legal next versions.
  *
  * Flags:
  *   --key       -k   Version key to update (e.g. MAIN). Skips key selection.
  *   --no-commit      Write versions.yml but skip the git commit.
  */
 
-import { Command, Flags } from '@oclif/core';
+import { Args, Command, Flags } from '@oclif/core';
 import { execFileSync } from 'node:child_process';
 import prompts from 'prompts';
 import {
@@ -23,6 +29,7 @@ import {
   writeVersionsFile,
   type BumpOption,
 } from '@cpdevtools/git-flow';
+import { findRequestedBump } from './version-helpers.js';
 
 // ─── Group metadata ───────────────────────────────────────────────────────────
 
@@ -70,13 +77,22 @@ function buildSelectChoices(options: BumpOption[]): {
 
 export default class Version extends Command {
   static override description =
-    'Interactively set a version key in versions.yml and commit the change.';
+    'Set a version key in versions.yml and commit the change. Prompts for the next version unless one is given.';
 
   static override examples = [
     '<%= config.bin %> version',
     '<%= config.bin %> version --key MAIN',
+    '<%= config.bin %> version 1.2.1-alpha.2 --key MAIN',
     '<%= config.bin %> version --key MAIN --no-commit',
   ];
+
+  static override args = {
+    version: Args.string({
+      description:
+        'Version to set, without prompting. Must be one of the next versions the prompt would offer and allow.',
+      required: false,
+    }),
+  };
 
   static override flags = {
     key: Flags.string({
@@ -90,7 +106,7 @@ export default class Version extends Command {
   };
 
   async run(): Promise<void> {
-    const { flags } = await this.parse(Version);
+    const { args, flags } = await this.parse(Version);
 
     const branch = getCurrentBranch();
     const cwd = process.cwd();
@@ -122,6 +138,11 @@ export default class Version extends Command {
       placeholder = match!;
     } else if (placeholders.length === 1) {
       placeholder = placeholders[0];
+    } else if (args.version) {
+      // A version on the command line means "do not prompt": the key has to be named too.
+      this.error(
+        `versions.yml has several keys. Name one with --key: ${placeholders.map(keyDisplayName).join(', ')}.`,
+      );
     } else {
       const r = await prompts({
         type: 'select',
@@ -155,17 +176,26 @@ export default class Version extends Command {
       this.error('All version options are already released. No changes available.');
     }
 
-    // ── 5. Prompt for bump choice ─────────────────────────────────────────────
-    const { choices, initial } = buildSelectChoices(options);
-    const r = await prompts({
-      type: 'select',
-      name: 'bump',
-      message: 'How should the version change?',
-      choices,
-      initial,
-    });
-    if (!r.bump) process.exit(0);
-    const selected = r.bump as BumpOption;
+    // ── 5. Choose the bump: from the argument, or by prompting ────────────────
+    let selected: BumpOption;
+    if (args.version) {
+      try {
+        selected = findRequestedBump(options, args.version, currentVersion);
+      } catch (err) {
+        this.error((err as Error).message);
+      }
+    } else {
+      const { choices, initial } = buildSelectChoices(options);
+      const r = await prompts({
+        type: 'select',
+        name: 'bump',
+        message: 'How should the version change?',
+        choices,
+        initial,
+      });
+      if (!r.bump) process.exit(0);
+      selected = r.bump as BumpOption;
+    }
 
     // ── 6. Write versions.yml ─────────────────────────────────────────────────
     versions[placeholder] = selected.result;
