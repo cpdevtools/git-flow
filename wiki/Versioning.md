@@ -131,8 +131,8 @@ re-running continues rather than skipping to a build suffix.
 gitflow version
 ```
 
-The command reads the current resolved version for a key and offers the legal next steps. It does
-not accept a free-form version, and it will not offer one that collides with an existing tag.
+The command reads the current resolved version for a key and offers the legal next steps. It will
+not offer one that collides with an existing tag.
 
 ```
 ◇  Version key   MAIN
@@ -168,7 +168,31 @@ publishing `2.0.0-rc.1` after `2.0.0` has shipped would be a version that sorts 
 already released.
 
 `gitflow version` writes `.publish/versions.yml` and commits. Use `--key <NAME>` to choose a key
-without prompting, and `--no-commit` to leave the change staged.
+without prompting, and `--no-commit` to write the file and leave the commit to you.
+
+### Without the prompt
+
+Give the version as an argument and nothing is asked:
+
+```bash
+gitflow version 2.1.0-beta.23 --key MAIN
+```
+
+The argument answers the prompt; it is not a way around it. The version is accepted only if it is
+one the prompt would have offered **and** allowed — the same next steps, the same collision checks.
+Anything else is refused, and the message lists the versions that can be used:
+
+```
+Error: 2.2.0-rc.0 is not a next version from 2.1.0-beta.22. The next versions are:
+  2.1.0  (release)
+  2.1.0-beta.23  (next)
+  2.1.0-rc.0  (→ rc)
+  2.1.1-alpha.0  (patch)
+  …
+```
+
+So a version is never free-form: with or without the prompt, it is always one of the legal next
+steps. When `versions.yml` holds several keys, a version on the command line needs `--key` too.
 
 ## Tags
 
@@ -177,7 +201,12 @@ Publishing creates tags per project and per version key:
 ```
 @org/api/v2.1.0        one per published project
 MAIN/v2.1.0            one per version key
+v2.1.0                 for the MAIN key only
 ```
+
+The plain `v{version}` tag exists only for the `MAIN` key — a second key publishing the same number
+would otherwise claim the same tag. It is the tag `gitflow version` looks for when it decides
+whether a next version has already been released.
 
 Project tags are what "already released" checks against, which is why two projects on different
 keys can hold the same version number without colliding.

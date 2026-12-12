@@ -1,7 +1,8 @@
 # Packages
 
 Five packages, published to GitHub Packages under the `@cpdevtools` scope. They divide along where
-the code runs: two in CI, three on a deploy host.
+the code runs: two in CI, three on a deploy host. A sixth project, the skills for Claude Code, is
+not published as a package — see [below](#skills-for-claude-code).
 
 ```
 git-flow/
@@ -10,8 +11,9 @@ git-flow/
 │   ├── git-flow-cli/             the gitflow CLI — runs in CI and on your machine
 │   ├── git-flow-deploy/          deploy core — runs on the target host
 │   ├── git-flow-deploy-cli/      deploy-gateway CLI — runs on the target host
-│   └── git-flow-deploy-service/  reference gateway — runs on the target host
-├── actions/                      seven composite actions
+│   ├── git-flow-deploy-service/  reference gateway — runs on the target host
+│   └── git-flow-skills/          skills for Claude Code — these pages, as a plugin
+├── actions/                      nine composite actions
 ├── .github/workflows/            this repository's own workflows, plus reusable ones
 └── wiki/                         these pages
 ```
@@ -70,6 +72,42 @@ point, but a production deployment may equally wrap the CLI or implement the end
 > **`SupervisorPlan` is additive-only and optional-only.** During a self-update the _outgoing_
 > release's supervisor executes the plan written by the _incoming_ one. A newly required field
 > therefore breaks upgrades from every existing version — new fields must always be optional.
+
+## Skills for Claude Code
+
+`packages/git-flow-skills` is a [Claude Code](https://claude.com/claude-code) plugin,
+`cpdevtools-gitflow`, with two skills:
+
+| Skill       | What it is                                                                                |
+| ----------- | ----------------------------------------------------------------------------------------- |
+| `release`   | A short index over these wiki pages: which page answers which question                    |
+| `workspace` | The root scripts and `.publish/` files of a git-flow workspace, and which tool owns which |
+
+The `release` skill does not restate the wiki. It carries a copy of every page under
+`skills/release/references/`, written by `pnpm sync.skills`, so the skill and the tool are documented
+from one place and released together.
+
+- **After editing a wiki page, run `pnpm sync.skills`** and commit the result. The project's test
+  compares the copies with `wiki/` and fails when they differ.
+- The plugin is installed from the project folder on `release/main`, so what Claude reads is the
+  documentation of the last release, not of work in progress.
+- `plugin.json` carries no `version` on purpose: a plugin with a fixed version is only updated when
+  that number changes, and without one every release is picked up.
+
+It is listed in the `cpdevtools` plugin marketplace
+([cpdevtools/ai-skills](https://github.com/cpdevtools/ai-skills)):
+
+```json
+{
+  "name": "cpdevtools-gitflow",
+  "source": {
+    "source": "git-subdir",
+    "url": "https://github.com/cpdevtools/git-flow.git",
+    "path": "packages/git-flow-skills",
+    "ref": "release/main"
+  }
+}
+```
 
 ## How the pieces relate
 

@@ -1,0 +1,7 @@
+{
+  "name": "cpdevtools-gitflow",
+  "description": "Releases, versions and deploys with cpdevtools git-flow, from its own wiki pages; plus what a git-flow workspace's root scripts and .publish files are.",
+  "author": { "name": "cpdevtools" },
+  "license": "MIT",
+  "repository": "https://github.com/cpdevtools/git-flow"
+}

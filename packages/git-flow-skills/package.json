@@ -1,0 +1,36 @@
+{
+  "name": "@cpdevtools/git-flow-skills",
+  "version": "0.0.0-MAIN",
+  "private": true,
+  "description": "Claude Code skills for git-flow: an index over the wiki pages, shipped as a plugin",
+  "type": "module",
+  "scripts": {
+    "build": "node tools/sync-wiki.ts",
+    "format": "prettier --write \"skills/**/SKILL.md\" \"tools/**/*.ts\" \"*.{json,md}\" \".claude-plugin/*.json\"",
+    "github.actions.test": "pnpm test",
+    "sync": "node tools/sync-wiki.ts",
+    "test": "node tools/sync-wiki.ts --check",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^20.17.11",
+    "prettier": "^3.4.2",
+    "typescript": "^5.9.3"
+  },
+  "keywords": [
+    "claude-code",
+    "git-flow",
+    "skills"
+  ],
+  "author": "CPDevTools",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cpdevtools/git-flow.git",
+    "directory": "packages/git-flow-skills"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "packageManager": "pnpm@11.5.0"
+}
