@@ -88,11 +88,13 @@ The same engine against integration scripts, intended for pull requests.
     pr-number: ${{ github.event.pull_request.number }}
 ```
 
-| Input            | Default                   | Description                                                      |
-| ---------------- | ------------------------- | ---------------------------------------------------------------- |
-| `pr-number`      | `0`                       | The merged release pull request, whose body carries the metadata |
-| `workspace-root` | `${{ github.workspace }}` | Workspace root                                                   |
+| Input            | Default                   | Description                                                                                                                                           |
+| ---------------- | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pr-number`      | `0`                       | The merged release pull request, whose body carries the metadata                                                                                      |
+| `workspace-root` | `${{ github.workspace }}` | Workspace root                                                                                                                                        |
 | `token`          | `${{ github.token }}`     | Needs `contents: write`, `pull-requests: write` (records each draft's release id in the release PR), `packages: write` (pack pushes docker temp tags) |
+
+**Outputs:** `projects-built`, `projects-packed`, `projects-uploaded`, `projects-skipped`.
 
 Check out `${{ github.event.pull_request.merge_commit_sha }}`, not the branch head.
 
