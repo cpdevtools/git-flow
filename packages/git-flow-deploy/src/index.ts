@@ -1,9 +1,11 @@
-export type { DeployManifest, DeployRequest, SharedStorageSpec } from './types.js';
+export type { DeployJob, DeployManifest, DeployRequest, SharedStorageSpec } from './types.js';
 export { signRequest, validateHmac, validateTimestamp } from './hmac.js';
 export { SIGNATURE_HEADER, TIMESTAMP_HEADER, DEFAULT_TIMESTAMP_WINDOW_SECONDS } from './hmac.js';
 export { fetchDeployBundle } from './fetch-bundle.js';
 export { parseDeployYml } from './parse-manifest.js';
 export { runDeploy } from './run-deploy.js';
+export type { DeployJobsResult, RunDeployJobsOptions } from './run-deploy-jobs.js';
+export { runDeployJobs } from './run-deploy-jobs.js';
 export {
   prepareSharedStorage,
   declaresSharedStorage,
@@ -57,6 +59,7 @@ export {
   parseConstraint,
   nodeMeets,
   STACK_CONFIG_COMMAND,
+  jobConfigCommand,
 } from './swarm-placement.js';
 export type { ReposConfig } from './repo-rules.js';
 export {

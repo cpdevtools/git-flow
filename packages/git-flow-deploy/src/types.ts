@@ -72,6 +72,26 @@ export interface DeployManifest {
    * `shared/...` targets the shared bucket). Both must be relative and free of '..'.
    */
   seedStorage?: { from: string; to: string }[];
+  /**
+   * One-shot swarm jobs (e.g. database migrations) run before `deployCommand`,
+   * in list order, each to completion: its own `deployCommand` from the bundle
+   * dir, then a wait on `swarmService` until the job's tasks have all exited 0.
+   * The first job that fails stops the deploy, and `deployCommand` is not run,
+   * so the running version is left as it was. The swarm method fills it, sorted
+   * by name, from the bundle's `jobs/<name>.yml` files; a hand-written deploy.yml
+   * may list its own. Optional: a bundle without it deploys as before.
+   */
+  jobs?: DeployJob[];
+}
+
+/** A job the deploy runs before the service itself (see `DeployManifest.jobs`). */
+export interface DeployJob {
+  /** Lowercase kebab name, unique in the bundle (the `jobs/<name>.yml` file). */
+  name: string;
+  /** Shell command run from the extracted bundle dir; starts the job's run. */
+  deployCommand: string;
+  /** The job's swarm service, as `docker service ls` shows it. */
+  swarmService: string;
 }
 
 export interface DeployRequest {

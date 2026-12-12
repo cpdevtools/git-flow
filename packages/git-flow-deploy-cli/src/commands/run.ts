@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import {
   parseDeployYml,
   runDeploy,
+  runDeployJobs,
   declaresSharedStorage,
   prepareSharedStorage,
   sharedStorageDir,
@@ -72,7 +73,7 @@ export default class Run extends Command {
         this.log('\u25b8 Placement check skipped (DEPLOY_SKIP_PLACEMENT_CHECK=1).');
       } else {
         this.log('\u25b8 Checking where the stack\u2019s services can run\u2026');
-        const placement = checkSwarmPlacement({ workDir, env: deployEnv });
+        const placement = checkSwarmPlacement({ workDir, env: deployEnv, jobs: manifest.jobs });
         for (const line of describePlacementCheck(placement)) this.log(line);
         if (!placement.ok) {
           this.log('\u2717 Refusing to deploy.');
@@ -95,6 +96,24 @@ export default class Run extends Command {
     if (sharedStorageBase && declaresSeedStorage(manifest)) {
       this.log(`\u25b8 Seeding shared storage from bundle\u2026`);
       await prepareSeedStorage(manifest, sharedStorageBase, workDir);
+    }
+
+    // Jobs (e.g. database migrations) run to completion before the service is
+    // deployed. The first one that fails stops the deploy here: deployCommand is
+    // not run, so the version that is running now keeps running.
+    if (manifest.jobs && manifest.jobs.length > 0) {
+      const jobs = await runDeployJobs(
+        manifest,
+        workDir,
+        (line) => {
+          process.stdout.write(line + '\n');
+        },
+        { env: deployEnv },
+      );
+      if (!jobs.ok) {
+        this.log('\u2717 Refusing to deploy.');
+        this.exit(1);
+      }
     }
 
     this.log(`\u25b8 Running: ${manifest.deployCommand}`);

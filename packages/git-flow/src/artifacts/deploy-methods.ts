@@ -24,7 +24,7 @@ import type { Artifact } from '@cpdevtools/ts-dev-utilities/artifacts';
 import { existsSync, readFileSync } from 'node:fs';
 import { copyFile, cp, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { stringify } from 'yaml';
+import { parse, stringify } from 'yaml';
 import { ProviderRegistry, type PluginAnchor } from './provider-registry.js';
 import { deploymentSlot, majorVersion, safeName, type VersioningStrategy } from './slot.js';
 
@@ -277,26 +277,162 @@ export const SWARM_DEPLOY_COMMAND = [
   'docker stack deploy --with-registry-auth $STACK_FILES @{ STACK }',
 ].join(' ');
 
+// ── docker.swarm jobs ──────────────────────────────────────────────────────
+
+/**
+ * Folder (in the project and in the bundle) holding a swarm service's jobs:
+ * one-shot `replicated-job` services the deploy side runs, in name order, before
+ * the service itself is deployed. A failed job stops the deploy, so the running
+ * version is left as it was.
+ */
+export const SWARM_JOBS_DIR = 'jobs';
+
+/** A job's name: lowercase kebab, so `<name>.<env>.yml` overlays stay unambiguous. */
+const JOB_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+/** One entry of the manifest's `jobs` list. */
+export interface SwarmDeployJob {
+  name: string;
+  deployCommand: string;
+  swarmService: string;
+}
+
+/**
+ * Deploy command for one job of a swarm service. The same steps as
+ * SWARM_JOB_DEPLOY_COMMAND, on `jobs/<name>.yml` and the service
+ * `@{ STACK_SERVICE_ID }_<name>`, with two differences:
+ *   - the `jobs/<name>.$DEPLOY_STACK_ENV.yml` overlay is merged when it exists
+ *     and skipped when it does not (a job often needs no per-env settings);
+ *   - a failed `docker stack deploy` or forced update fails the command, since
+ *     the wait that follows would otherwise read the previous run's result.
+ */
+export function swarmJobDeployCommand(name: string): string {
+  const file = `${SWARM_JOBS_DIR}/${name}`;
+  const service = `@{ STACK_SERVICE_ID }_${name}`;
+  return [
+    'set -a && . ./.env && set +a',
+    '&& echo "$GITHUB_TOKEN" | docker login ghcr.io -u token --password-stdin 2>/dev/null;',
+    `STACK_FILES="-c ${file}.yml";`,
+    `if [ -n "$${SWARM_STACK_ENV_VAR}" ] && [ -f "${file}.$${SWARM_STACK_ENV_VAR}.yml" ]; then`,
+    `STACK_FILES="$STACK_FILES -c ${file}.$${SWARM_STACK_ENV_VAR}.yml";`,
+    'fi;',
+    `if docker service inspect ${service} >/dev/null 2>&1; then PRE=1; else PRE=0; fi;`,
+    'docker stack deploy --with-registry-auth $STACK_FILES @{ STACK } || exit 1;',
+    `if [ "$PRE" = 1 ]; then docker service update --force --detach ${service} || exit 1; fi`,
+  ].join(' ');
+}
+
+/** The service key a job file must use, before rendering. */
+const jobServiceKey = (name: string) => new RegExp(`^@\\{\\s*SERVICE_ID\\s*\\}_${name}$`);
+
+function readJobServices(dir: string, file: string): Record<string, unknown> | undefined {
+  const path = `${SWARM_JOBS_DIR}/${file}`;
+  let doc: unknown;
+  try {
+    doc = parse(readFileSync(join(dir, file), 'utf-8'));
+  } catch (e) {
+    throw new Error(
+      `docker.swarm: ${path} is not valid YAML: ${(e as Error).message}\n` +
+        `A key starting with '@' must be quoted, e.g. '@{ SERVICE_ID }_<name>'.`,
+    );
+  }
+  const services = (doc as { services?: unknown } | null)?.services;
+  if (services === undefined || services === null) return undefined;
+  if (typeof services !== 'object' || Array.isArray(services)) {
+    throw new Error(`docker.swarm: ${path}: services must be a map of service names`);
+  }
+  return services as Record<string, unknown>;
+}
+
+/**
+ * Find and check the jobs in a bundle's `jobs/` folder: `<name>.yml` is a job,
+ * `<name>.<env>.yml` an overlay of it. Each job holds exactly one service, keyed
+ * `'@{ SERVICE_ID }_<name>'`, with `deploy.mode: replicated-job`. Returns the
+ * manifest entries in name order; throws, naming the file, on anything else.
+ */
+export async function collectSwarmJobs(deployOutputDir: string): Promise<SwarmDeployJob[]> {
+  const dir = join(deployOutputDir, SWARM_JOBS_DIR);
+  if (!existsSync(dir)) return [];
+
+  const files = (await readdir(dir)).filter((f) => f.endsWith('.yml')).sort();
+  const names = files.filter((f) => !f.slice(0, -'.yml'.length).includes('.'));
+  const overlays = files.filter((f) => f.slice(0, -'.yml'.length).includes('.'));
+
+  const jobs: SwarmDeployJob[] = [];
+  for (const file of names) {
+    const name = file.slice(0, -'.yml'.length);
+    const path = `${SWARM_JOBS_DIR}/${file}`;
+    if (!JOB_NAME.test(name)) {
+      throw new Error(
+        `docker.swarm: ${path}: a job's name must be lowercase kebab-case (a-z, 0-9 and '-').`,
+      );
+    }
+    const services = readJobServices(dir, file) ?? {};
+    const keys = Object.keys(services);
+    const expected = `'@{ SERVICE_ID }_${name}'`;
+    if (keys.length !== 1) {
+      throw new Error(
+        `docker.swarm: ${path} must hold exactly one service, keyed ${expected}; ` +
+          `it has ${keys.length}${keys.length > 0 ? ` (${keys.join(', ')})` : ''}.`,
+      );
+    }
+    const key = keys[0]!;
+    if (!jobServiceKey(name).test(key)) {
+      throw new Error(
+        `docker.swarm: ${path}: the service must be keyed ${expected}, not '${key}'. ` +
+          `The deploy waits on the swarm service @{ STACK_SERVICE_ID }_${name}.`,
+      );
+    }
+    const mode = (services[key] as { deploy?: { mode?: unknown } } | null)?.deploy?.mode;
+    if (mode !== 'replicated-job') {
+      throw new Error(
+        `docker.swarm: ${path}: the service needs deploy.mode: replicated-job` +
+          `${mode === undefined ? '' : `, not ${String(mode)}`}.`,
+      );
+    }
+    jobs.push({
+      name,
+      deployCommand: swarmJobDeployCommand(name),
+      swarmService: `@{ STACK_SERVICE_ID }_${name}`,
+    });
+  }
+
+  for (const file of overlays) {
+    const name = file.slice(0, file.indexOf('.'));
+    const path = `${SWARM_JOBS_DIR}/${file}`;
+    if (!jobs.some((j) => j.name === name)) {
+      throw new Error(
+        `docker.swarm: ${path} is an overlay of a job '${name}', but there is no ${SWARM_JOBS_DIR}/${name}.yml.`,
+      );
+    }
+    const stray = Object.keys(readJobServices(dir, file) ?? {}).filter(
+      (k) => !jobServiceKey(name).test(k),
+    );
+    if (stray.length > 0) {
+      throw new Error(
+        `docker.swarm: ${path} may only change the job's own service '@{ SERVICE_ID }_${name}'; ` +
+          `it also has ${stray.join(', ')}.`,
+      );
+    }
+  }
+
+  return jobs.sort((a, b) => a.name.localeCompare(b.name));
+}
+
 export const dockerSwarm: DeployMethodHandler = {
   supportsParallelMajors: true,
   async copyFiles({ projectCwd, deployOutputDir }) {
-    const stackFile = join(projectCwd, 'stack.yml');
-    if (!existsSync(stackFile)) {
-      throw new Error(`docker.swarm: stack.yml not found in ${projectCwd}`);
-    }
-    await mkdir(deployOutputDir, { recursive: true });
-    await copyFile(stackFile, join(deployOutputDir, 'stack.yml'));
-    // stack.<env>.yml overlays — the deployCommand merges one of these on top of
-    // stack.yml when DEPLOY_STACK_ENV names it.
-    const all = await readdir(projectCwd);
-    for (const file of all) {
-      if (file.startsWith('stack.') && file.endsWith('.yml') && file !== 'stack.yml') {
-        await copyFile(join(projectCwd, file), join(deployOutputDir, file));
-      }
+    await copySwarmStackFiles(projectCwd, deployOutputDir);
+    // jobs/ — the service's jobs and their overlays, run before each deploy.
+    const jobsDir = join(projectCwd, SWARM_JOBS_DIR);
+    if (existsSync(jobsDir)) {
+      await cp(jobsDir, join(deployOutputDir, SWARM_JOBS_DIR), { recursive: true });
     }
   },
   async generateDeployYml({ deployOutputDir, projectName, version, versioning, stack }) {
     await upsertDeployEnv(deployOutputDir, { DEPLOY_IMAGE_TAG: version });
+    const jobs = await collectSwarmJobs(deployOutputDir);
+    const jobServices = jobs.map((j) => j.swarmService).join(' ');
     await writeFile(
       join(deployOutputDir, 'deploy.yml'),
       stringify({
@@ -325,14 +461,36 @@ export const dockerSwarm: DeployMethodHandler = {
         // The deploy side waits on this for the rolling update to converge.
         swarmService: `@{ STACK_SERVICE_ID }`,
         // A shared stack holds other services, so removing it would take them
-        // down too; drop just this service instead.
+        // down too; drop just this service instead, and its jobs. A job that
+        // never ran has no service to remove, which is not a failure.
         teardownCommand: stack
-          ? `docker service rm @{ STACK_SERVICE_ID }`
+          ? `docker service rm @{ STACK_SERVICE_ID }` +
+            (jobs.length > 0 ? ` && (docker service rm ${jobServices} >/dev/null 2>&1 || true)` : '')
           : `docker stack rm @{ STACK }`,
+        // Run in name order, each to completion, before deployCommand.
+        ...(jobs.length > 0 ? { jobs } : {}),
       }),
     );
   },
 };
+
+/** stack.yml and its stack.<env>.yml overlays, from the project into the bundle. */
+async function copySwarmStackFiles(projectCwd: string, deployOutputDir: string): Promise<void> {
+  const stackFile = join(projectCwd, 'stack.yml');
+  if (!existsSync(stackFile)) {
+    throw new Error(`docker.swarm: stack.yml not found in ${projectCwd}`);
+  }
+  await mkdir(deployOutputDir, { recursive: true });
+  await copyFile(stackFile, join(deployOutputDir, 'stack.yml'));
+  // stack.<env>.yml overlays — the deployCommand merges one of these on top of
+  // stack.yml when DEPLOY_STACK_ENV names it.
+  const all = await readdir(projectCwd);
+  for (const file of all) {
+    if (file.startsWith('stack.') && file.endsWith('.yml') && file !== 'stack.yml') {
+      await copyFile(join(projectCwd, file), join(deployOutputDir, file));
+    }
+  }
+}
 
 /**
  * Deploy command for a one-shot swarm job (`deploy.mode: global-job` /
@@ -367,7 +525,10 @@ export const SWARM_JOB_DEPLOY_COMMAND = [
  */
 export const dockerSwarmJob: DeployMethodHandler = {
   supportsParallelMajors: true,
-  copyFiles: dockerSwarm.copyFiles,
+  // stack.yml and its overlays only: jobs/ belongs to a swarm service.
+  async copyFiles({ projectCwd, deployOutputDir }) {
+    await copySwarmStackFiles(projectCwd, deployOutputDir);
+  },
   async generateDeployYml({ deployOutputDir, projectName, version, versioning, stack }) {
     await upsertDeployEnv(deployOutputDir, { DEPLOY_IMAGE_TAG: version });
     await writeFile(

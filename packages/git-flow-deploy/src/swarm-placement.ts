@@ -1,4 +1,6 @@
 import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { parse } from 'yaml';
 import type { DockerResult, DockerRunner } from './swarm-rollout.js';
 
@@ -279,6 +281,21 @@ export const STACK_CONFIG_COMMAND = [
   'docker stack config $STACK_FILES',
 ].join(' ');
 
+/**
+ * Renders one job's stack file the way the job's deploy command hands it to
+ * `docker stack deploy`: `jobs/<name>.yml`, plus `jobs/<name>.$DEPLOY_STACK_ENV.yml`
+ * when that overlay exists (a missing job overlay is not an error).
+ */
+export function jobConfigCommand(name: string): string {
+  const file = `jobs/${name}`;
+  return [
+    'set -a; [ -f ./.env ] && . ./.env; set +a;',
+    `STACK_FILES="-c ${file}.yml";`,
+    `if [ -n "$DEPLOY_STACK_ENV" ] && [ -f "${file}.$DEPLOY_STACK_ENV.yml" ]; then STACK_FILES="$STACK_FILES -c ${file}.$DEPLOY_STACK_ENV.yml"; fi;`,
+    'docker stack config $STACK_FILES',
+  ].join(' ');
+}
+
 const why = (res: DockerResult) => res.stderr.trim() || `exit ${res.status}`;
 
 export interface PlacementCheckOptions {
@@ -286,6 +303,12 @@ export interface PlacementCheckOptions {
   workDir: string;
   /** Extra environment the deploy command gets. */
   env?: Record<string, string>;
+  /**
+   * The bundle's jobs (`DeployManifest.jobs`). Those with a `jobs/<name>.yml`
+   * in the bundle are checked too, so a job no node can run fails up front
+   * instead of timing out after the deploy has started.
+   */
+  jobs?: { name: string }[];
   docker?: DockerRunner;
   shell?: ShellRunner;
 }
@@ -305,6 +328,20 @@ export function checkSwarmPlacement(opts: PlacementCheckOptions): PlacementCheck
     services = parseStackConfig(config.stdout);
   } catch (e) {
     return failed((e as Error).message);
+  }
+
+  for (const job of opts.jobs ?? []) {
+    if (!/^[a-z0-9-]+$/.test(job.name)) continue;
+    if (!existsSync(join(opts.workDir, 'jobs', `${job.name}.yml`))) continue;
+    const jobConfig = shell(jobConfigCommand(job.name), opts.workDir, opts.env);
+    if (jobConfig.status !== 0) {
+      return failed(`docker stack config failed for job ${job.name}: ${why(jobConfig)}`);
+    }
+    try {
+      services = [...services, ...parseStackConfig(jobConfig.stdout)];
+    } catch (e) {
+      return failed(`job ${job.name}: ${(e as Error).message}`);
+    }
   }
 
   const ids = docker(['node', 'ls', '-q']);
