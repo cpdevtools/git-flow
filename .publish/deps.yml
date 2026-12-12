@@ -1,7 +1,8 @@
 npm:
   '@actions/core': '^1.11.1'
   '@actions/github': '^6.0.0'
-  '@cpdevtools/ts-dev-utilities': '^1.1.10'
+  '@cpdevtools/ts-dev-utilities': '^1.2.3-alpha.1'
+  '@cpdevtools/ts-dev-utilities-cli': '^1.2.3-alpha.1'
   '@oclif/core': '^4.8.0'
   '@oclif/plugin-autocomplete': '^3.2.40'
   '@oclif/plugin-help': '^6.2.37'

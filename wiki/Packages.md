@@ -93,6 +93,10 @@ from one place and released together.
   documentation of the last release, not of work in progress.
 - `plugin.json` carries no `version` on purpose: a plugin with a fixed version is only updated when
   that number changes, and without one every release is picked up.
+- The plugin depends on `cpdevtools-devutil`, the skills project of
+  [ts-dev-utilities](https://github.com/cpdevtools/ts-dev-utilities). `devutil run`, `dep-versions`
+  and `dev-link` are documented there, and the `workspace` skill only points at them. Installing
+  this plugin installs that one, from the same marketplace.
 
 It is listed in the `cpdevtools` plugin marketplace
 ([cpdevtools/ai-skills](https://github.com/cpdevtools/ai-skills)):
