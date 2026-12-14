@@ -11,6 +11,7 @@
  * into a different copy of the registry than the process doing the dispatching.
  */
 
+import { registerRegistryType } from '../publishing/registry-types.js';
 import { registerDeployMethod } from './deploy-methods.js';
 import type { GitFlowPlugin, PluginApi } from './plugin.js';
 import type { PluginAnchor } from './provider-registry.js';
@@ -29,12 +30,18 @@ export async function applyPlugin(
     registerDeployMethod(artifactType, method, handler, provider, anchor);
   }
 
+  for (const [type, handler] of Object.entries(plugin.registryTypes ?? {})) {
+    registerRegistryType(type, handler as never, provider, anchor);
+  }
+
   if (typeof plugin.register === 'function') {
     const api: PluginApi = {
       registerArtifactType: (type, handler) =>
         registerArtifactType(type, handler, provider, anchor),
       registerDeployMethod: (artifactType, method, handler) =>
         registerDeployMethod(artifactType, method, handler, provider, anchor),
+      registerRegistryType: (type, handler) =>
+        registerRegistryType(type, handler, provider, anchor),
     };
     await plugin.register(api);
   }

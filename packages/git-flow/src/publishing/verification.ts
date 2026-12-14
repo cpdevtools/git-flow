@@ -2,7 +2,14 @@ import { $ } from 'zx';
 import { writeFile, unlink } from 'fs/promises';
 import { join } from 'path';
 import { homedir } from 'os';
-import type { NpmRegistry, NugetRegistry, DockerRegistry, VerificationResult } from './types.js';
+import { getRegistryType } from './registry-types.js';
+import type {
+  NpmRegistry,
+  NugetRegistry,
+  DockerRegistry,
+  Registry,
+  VerificationResult,
+} from './types.js';
 import { dockerLogin, dockerLogout, resolveDockerImageBase } from './publishers.js';
 
 /**
@@ -201,25 +208,13 @@ export async function isDockerPublished(
 }
 
 /**
- * Verify publication of any artifact type
+ * Whether `artifactName@version` is in the registry, asked of its registry type.
  */
 export async function verifyPublication(
   artifactName: string,
   version: string,
-  registry: NpmRegistry | NugetRegistry | DockerRegistry,
+  registry: Registry,
   token?: string,
 ): Promise<VerificationResult> {
-  switch (registry.type) {
-    case 'npm':
-      return isNpmPublished(artifactName, version, registry, token);
-
-    case 'nuget':
-      return isNugetPublished(artifactName, version, registry, token);
-
-    case 'docker':
-      return isDockerPublished(artifactName, version, registry, token);
-
-    default:
-      throw new Error(`Unknown registry type: ${(registry as unknown as { type: string }).type}`);
-  }
+  return getRegistryType(registry.type).isPublished(artifactName, version, registry, token);
 }

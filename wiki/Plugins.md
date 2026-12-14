@@ -1,7 +1,7 @@
 # Plugins
 
-A plugin adds artifact types and deploy methods. Installing the package is what enables it — there
-is no list to maintain in `release-artifacts.yml`.
+A plugin adds artifact types, deploy methods and registry types. Installing the package is what
+enables it — there is no list to maintain in `release-artifacts.yml`.
 
 ```ts
 import type { GitFlowPlugin } from '@cpdevtools/git-flow/artifacts';
@@ -10,6 +10,7 @@ export default {
   name: '@org/git-flow-plugin-helm',
   artifactTypes: { 'helm-chart': helmHandler },
   deployMethods: [{ artifactType: 'docker-image', method: 'k8s', handler: k8sHandler }],
+  registryTypes: { chartmuseum: chartMuseumRegistry },
 } satisfies GitFlowPlugin;
 ```
 
@@ -98,6 +99,36 @@ nothing.
 
 Contexts carry `workspaceRoot` as well as `projectCwd`, so a handler can reach a generated client or
 a sibling tool without guessing at `..` depth.
+
+## Writing a registry type
+
+A registry type lets `.publish/registries.yml` name a destination git-flow does not know, such as
+Modrinth or PyPI. It answers what the publish pipeline asks of every registry; the artifact type
+still does the publishing, dispatching on `registry.type` in its `publish`.
+
+```ts
+interface RegistryType<R extends BaseRegistry> {
+  validate(name: string, registry: R): void;
+  isPublished(
+    artifactName: string,
+    version: string,
+    registry: R,
+    token?: string,
+  ): Promise<VerificationResult>;
+  isGitHubHosted?(registry: R): boolean;
+}
+```
+
+- `validate` checks the entry's own fields and throws with the entry's name. git-flow has already
+  checked `type` and `auth`.
+- `isPublished` is asked before publishing, to skip a version that is already there, and after, to
+  verify it arrived. `artifactName` and `version` come from the artifact type's `name` and
+  `getVersion`.
+- `isGitHubHosted` decides whether a `.build.*` version may be published there. Leave it out for an
+  external registry: absent means no.
+
+`R` is the type's own entry shape, extending `BaseRegistry` (`type` and `auth`). The token, when
+there is one, is the value of the environment variable the entry's `auth` names.
 
 ## Writing a deploy method
 

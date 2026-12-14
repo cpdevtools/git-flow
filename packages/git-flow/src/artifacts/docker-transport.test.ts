@@ -1,6 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import { dockerTempTag } from './index.js';
-import { isBuildVersion, isGitHubRegistry } from '../publishing/index.js';
+import {
+  isBuildVersion,
+  isGitHubRegistry,
+  type DockerRegistry,
+  type NpmRegistry,
+} from '../publishing/index.js';
 
 describe('dockerTempTag', () => {
   it('derives one tag per commit from the short sha', () => {
@@ -19,15 +24,20 @@ describe('dockerTempTag', () => {
 
 describe('isGitHubRegistry', () => {
   it('recognises ghcr and GitHub Packages, not other hosts', () => {
-    expect(isGitHubRegistry({ type: 'docker', registry: 'ghcr.io', auth: 'GITHUB_TOKEN' })).toBe(
-      true,
-    );
-    expect(
-      isGitHubRegistry({ type: 'npm', url: 'https://npm.pkg.github.com', auth: 'GITHUB_TOKEN' }),
-    ).toBe(true);
-    expect(
-      isGitHubRegistry({ type: 'docker', registry: 'myregistry.azurecr.io', auth: 'ACR_TOKEN' }),
-    ).toBe(false);
+    const ghcr: DockerRegistry = { type: 'docker', registry: 'ghcr.io', auth: 'GITHUB_TOKEN' };
+    const githubNpm: NpmRegistry = {
+      type: 'npm',
+      url: 'https://npm.pkg.github.com',
+      auth: 'GITHUB_TOKEN',
+    };
+    const acr: DockerRegistry = {
+      type: 'docker',
+      registry: 'myregistry.azurecr.io',
+      auth: 'ACR_TOKEN',
+    };
+    expect(isGitHubRegistry(ghcr)).toBe(true);
+    expect(isGitHubRegistry(githubNpm)).toBe(true);
+    expect(isGitHubRegistry(acr)).toBe(false);
   });
 });
 

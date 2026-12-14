@@ -1,6 +1,7 @@
 import { readFile } from 'fs/promises';
 import { join } from 'path';
 import { parse as parseYaml } from 'yaml';
+import { describeRegistryTypes, findRegistryType, getRegistryType } from './registry-types.js';
 import type { RegistryConfig, Registry } from './types.js';
 
 /**
@@ -26,7 +27,10 @@ export async function loadRegistryConfig(workspaceRoot: string): Promise<Registr
 }
 
 /**
- * Validate registry configuration structure
+ * Validate registry configuration structure.
+ *
+ * Checks `type` and `auth` here, then hands the entry to its registry type. Run
+ * after plugins are loaded, so registry types from plugins are known.
  */
 export function validateRegistryConfig(config: RegistryConfig): void {
   if (!config.registries || typeof config.registries !== 'object') {
@@ -42,31 +46,15 @@ export function validateRegistryConfig(config: RegistryConfig): void {
       throw new Error(`Registry "${name}" missing required field: auth`);
     }
 
-    // Type-specific validation
-    switch (registry.type) {
-      case 'npm':
-        if (!('url' in registry) || !registry.url) {
-          throw new Error(`NPM registry "${name}" missing required field: url`);
-        }
-        break;
-
-      case 'nuget':
-        if (!('url' in registry) || !registry.url) {
-          throw new Error(`NuGet registry "${name}" missing required field: url`);
-        }
-        break;
-
-      case 'docker':
-        if (!('registry' in registry) || !registry.registry) {
-          throw new Error(`Docker registry "${name}" missing required field: registry`);
-        }
-        break;
-
-      default:
-        throw new Error(
-          `Registry "${name}" has invalid type: ${(registry as unknown as { type: string }).type}`,
-        );
+    const registryType = findRegistryType(registry.type);
+    if (!registryType) {
+      throw new Error(
+        `Registry "${name}" has invalid type: ${registry.type}. ` +
+          `Registered types: ${describeRegistryTypes() || '(none)'}. ` +
+          `A type from a plugin needs that plugin installed in the workspace root or the project.`,
+      );
     }
+    registryType.validate(name, registry);
   }
 }
 
@@ -87,26 +75,14 @@ export function getRegistry(config: RegistryConfig, name: string): Registry {
 }
 
 /**
- * Get authentication token for a registry from environment variables
- */
-/**
  * GitHub-hosted registries (GitHub Packages npm/NuGet, ghcr). The only
  * destinations a `.build.*` version is allowed to reach — at pack (docker temp
- * tag) and at publish alike, so the two phases agree on the registry set.
+ * tag) and at publish alike, so the two phases agree on the registry set. Each
+ * registry type decides for its own entries; a type that does not say is not
+ * GitHub-hosted.
  */
 export function isGitHubRegistry(registry: Registry): boolean {
-  switch (registry.type) {
-    case 'npm':
-      return registry.url.includes('npm.pkg.github.com');
-    case 'nuget':
-      return registry.url.includes('nuget.pkg.github.com');
-    case 'docker':
-      return (
-        registry.registry.includes('ghcr.io') || registry.registry.includes('docker.pkg.github.com')
-      );
-    default:
-      return false;
-  }
+  return getRegistryType(registry.type).isGitHubHosted?.(registry) ?? false;
 }
 
 /** A `.build.<run>` version: a throwaway build of a release PR, not a release. */
@@ -114,6 +90,9 @@ export function isBuildVersion(version: string): boolean {
   return version.includes('.build.');
 }
 
+/**
+ * Get authentication token for a registry from environment variables
+ */
 export function getToken(registry: Registry): string {
   const token = process.env[registry.auth];
 
