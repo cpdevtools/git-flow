@@ -1,5 +1,13 @@
 import { describe, it, expect, vi } from 'vitest';
-import { isTransientRegistryError, dockerPushWithRetry, isFirstPushDenial } from './publishers.js';
+import { readFile, rm, stat } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
+import { dirname } from 'node:path';
+import {
+  isTransientRegistryError,
+  dockerPushWithRetry,
+  isFirstPushDenial,
+  writeNpmUserConfig,
+} from './publishers.js';
 
 describe('isTransientRegistryError', () => {
   it('treats the GHCR secondary-rate-limit 403 as transient', () => {
@@ -148,5 +156,24 @@ describe('dockerPushWithRetry', () => {
       expect(isFirstPushDenial('docker.io/ghcr.io/img:1', 'denied')).toBe(false);
       expect(isFirstPushDenial('registry.example.com/ghcr.io:1', 'denied')).toBe(false);
     });
+  });
+});
+
+describe('writeNpmUserConfig', () => {
+  it('writes the token to a private temp file, never ~/.npmrc', async () => {
+    const path = await writeNpmUserConfig(
+      { type: 'npm', url: 'https://registry.npmjs.org', auth: 'NPM_TOKEN', scope: '@org' },
+      'secret',
+    );
+    try {
+      expect(path.startsWith(tmpdir())).toBe(true);
+      expect(path.startsWith(homedir())).toBe(false);
+      expect(await readFile(path, 'utf-8')).toBe(
+        '//registry.npmjs.org/:_authToken=secret\n@org:registry=https://registry.npmjs.org\n',
+      );
+      expect((await stat(path)).mode & 0o777).toBe(0o600);
+    } finally {
+      await rm(dirname(path), { recursive: true, force: true });
+    }
   });
 });

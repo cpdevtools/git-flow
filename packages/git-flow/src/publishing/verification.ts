@@ -1,8 +1,7 @@
 import type { Artifact } from '@cpdevtools/ts-dev-utilities/artifacts';
 import { $ } from 'zx';
-import { writeFile, unlink } from 'fs/promises';
-import { join } from 'path';
-import { homedir } from 'os';
+import { rm } from 'fs/promises';
+import { dirname } from 'path';
 import { getRegistryType } from './registry-types.js';
 import type {
   NpmRegistry,
@@ -11,7 +10,12 @@ import type {
   Registry,
   VerificationResult,
 } from './types.js';
-import { dockerLogin, dockerLogout, resolveDockerImageBase } from './publishers.js';
+import {
+  dockerLogin,
+  dockerLogout,
+  resolveDockerImageBase,
+  writeNpmUserConfig,
+} from './publishers.js';
 
 /**
  * Check if a package version is published to NPM registry
@@ -23,24 +27,14 @@ export async function isNpmPublished(
   registry: NpmRegistry,
   token?: string,
 ): Promise<VerificationResult> {
-  const npmrcPath = join(homedir(), '.npmrc');
-  let npmrcCreated = false;
+  let npmrcPath: string | undefined;
 
   try {
     console.log(`  📋 Checking if ${packageName}@${version} exists in ${registry.url}...`);
 
-    // If token provided, set up .npmrc for auth (GitHub Packages requires auth even for reads)
+    // GitHub Packages requires auth even for reads
     if (token) {
-      const registryUrl = new URL(registry.url);
-      const registryPath = registryUrl.pathname.endsWith('/')
-        ? registryUrl.pathname
-        : registryUrl.pathname + '/';
-      let npmrcContent = `//${registryUrl.host}${registryPath}:_authToken=${token}\n`;
-      if (registry.scope) {
-        npmrcContent += `${registry.scope}:registry=${registry.url}\n`;
-      }
-      await writeFile(npmrcPath, npmrcContent);
-      npmrcCreated = true;
+      npmrcPath = await writeNpmUserConfig(registry, token);
     }
 
     // Build args array for proper argument handling
@@ -51,6 +45,7 @@ export async function isNpmPublished(
       '--registry',
       registry.url,
       '--json',
+      ...(npmrcPath ? ['--userconfig', npmrcPath] : []),
     ];
 
     const result = await $`npm ${args}`.nothrow();
@@ -97,9 +92,8 @@ export async function isNpmPublished(
       error: error instanceof Error ? error.message : String(error),
     };
   } finally {
-    // Clean up .npmrc if we created it
-    if (npmrcCreated) {
-      await unlink(npmrcPath).catch(() => {});
+    if (npmrcPath) {
+      await rm(dirname(npmrcPath), { recursive: true, force: true }).catch(() => {});
     }
   }
 }
