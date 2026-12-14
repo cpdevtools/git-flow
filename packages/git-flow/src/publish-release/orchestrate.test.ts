@@ -38,6 +38,8 @@ vi.mock('../artifacts/index.js', () => ({
 }));
 
 let verified = false;
+let visibleAfterChecks = 1;
+let checks = 0;
 vi.mock('../publishing/index.js', () => ({
   computeFloatingTags: vi.fn(() => ['next']),
   loadRegistryConfig: vi.fn(async () => ({})),
@@ -46,9 +48,10 @@ vi.mock('../publishing/index.js', () => ({
   isBuildVersion: vi.fn(() => false),
   isGitHubRegistry: vi.fn(() => true),
   verifyPublication: vi.fn(async () => {
-    const r = { published: verified };
-    verified = true;
-    return r;
+    if (verified) return { published: true };
+    checks++;
+    if (checks > visibleAfterChecks) verified = true;
+    return { published: verified, error: 'Package not found in registry' };
   }),
 }));
 
@@ -120,6 +123,8 @@ describe('runPublishRelease', () => {
   beforeEach(() => {
     calls.length = 0;
     verified = false;
+    visibleAfterChecks = 1;
+    checks = 0;
     artifactType = okType;
     vi.clearAllMocks();
     vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -208,5 +213,38 @@ describe('runPublishRelease', () => {
     await expect(runPublishRelease(options)).rejects.toThrow(/push failed/);
     expect(github.finalizeReleaseById).not.toHaveBeenCalled();
     expect(github.createGitTag).not.toHaveBeenCalled();
+  });
+
+  it('waits for a registry that is slow to show a new version', async () => {
+    vi.mocked(github.resolveRelease).mockResolvedValue(release());
+    visibleAfterChecks = 4; // missing before publishing and for 3 checks after
+    vi.useFakeTimers();
+    try {
+      const run = runPublishRelease(options);
+      await vi.runAllTimersAsync();
+      const result = await run;
+
+      expect(result.published).toEqual(['@acme/app']);
+      expect(calls.filter((c) => c === 'registry:publish')).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('fails, leaving the draft alone, when the version never shows up', async () => {
+    vi.mocked(github.resolveRelease).mockResolvedValue(release());
+    visibleAfterChecks = Infinity;
+    vi.useFakeTimers();
+    try {
+      const run = runPublishRelease(options);
+      const failed = expect(run).rejects.toThrow(/Verification failed for app in .*not found/);
+      await vi.runAllTimersAsync();
+      await failed;
+
+      expect(github.finalizeReleaseById).not.toHaveBeenCalled();
+      expect(github.createGitTag).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

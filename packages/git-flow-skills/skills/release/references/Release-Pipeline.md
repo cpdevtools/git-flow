@@ -121,7 +121,8 @@ The `publish-release` job runs after `build-pack` succeeds.
 1. Read each project's `.artifact.yml`.
 2. Publish every artifact to each registry it names, using the credentials in
    [`.publish/registries.yml`](Registries.md).
-3. Verify each publish by looking the package up at the released version.
+3. Verify each publish by looking the package up at the released version, retrying for up to 5
+   minutes while the registry catches up.
 4. Create the tags — `{project}/v{version}` for each project, `{key}/v{version}` for each version
    key.
 5. Finalise the GitHub Releases and link them back to the pull request in a comment.

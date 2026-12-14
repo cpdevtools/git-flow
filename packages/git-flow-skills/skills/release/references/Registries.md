@@ -99,6 +99,10 @@ After publishing, each artifact is looked up at the released version, and the ch
 **registry** type rather than the artifact type. An artifact type that publishes through an npm or
 NuGet registry therefore gets verification without needing to implement anything.
 
+A registry can take a few minutes to show a version it has just accepted (npmjs does for a package's
+first version), so a version that is not there yet is looked up again every 30 seconds, for up to 5
+minutes, before the publish is called failed.
+
 ## `.build.*` versions stay on GitHub
 
 A `.build.*` version (a build of an unmerged release PR) is only published to GitHub-hosted
