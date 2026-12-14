@@ -32,8 +32,14 @@ change — a new host, a different token — without touching any project.
 
 ## Registry types
 
-Three types are supported. The set is deliberately closed: each type also drives the post-publish
-verification, so adding one is more than adding an upload command.
+Three types are built in: `npm`, `nuget` and `docker`. A [plugin](Plugins) can add more, for
+destinations such as Modrinth or PyPI. A registry type is more than an upload command: it checks its
+entries here, and it drives the skip-if-published check and the post-publish verification. An
+artifact type from the same plugin does the publishing.
+
+A plugin's types are known once the plugin is installed, the same as its artifact types. An entry
+whose `type` no installed plugin supplies fails validation with the list of registered types and the
+packages they came from.
 
 ### `npm`
 
@@ -78,9 +84,10 @@ used, so credentials stay in GitHub secrets.
 
 ## Validation
 
-The file is validated when it loads. Missing `registries`, a missing `type` or `auth`, an unknown
-type, or a type-specific required field being absent all fail immediately with the registry's name —
-before anything is published, rather than partway through.
+The file is validated when it loads, after plugins are loaded. Missing `registries`, a missing `type`
+or `auth`, an unknown type, or a type-specific required field being absent all fail immediately with
+the registry's name — before anything is published, rather than partway through. git-flow checks
+`type` and `auth`; the registry type checks its own fields.
 
 Referring to an unknown registry ID from an artifact fails with the list of IDs that do exist.
 
@@ -89,3 +96,10 @@ Referring to an unknown registry ID from an artifact fails with the list of IDs 
 After publishing, each artifact is looked up at the released version, and the check is chosen by the
 **registry** type rather than the artifact type. An artifact type that publishes through an npm or
 NuGet registry therefore gets verification without needing to implement anything.
+
+## `.build.*` versions stay on GitHub
+
+A `.build.*` version (a build of an unmerged release PR) is only published to GitHub-hosted
+registries: GitHub Packages and ghcr. Each registry type says whether an entry is GitHub-hosted; a
+type that does not say is treated as external, so a plugin's registry never receives a build version
+unless its type opts in.

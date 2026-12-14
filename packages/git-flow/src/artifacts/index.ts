@@ -30,6 +30,10 @@ export {
   type GitFlowPlugin,
   type PluginApi,
   type DeployMethodRegistration,
+  type RegistryType,
+  type BaseRegistry,
+  type Registry,
+  type VerificationResult,
 } from './plugin.js';
 export { ProviderConflictError, type PluginAnchor } from './provider-registry.js';
 export type {
@@ -91,6 +95,12 @@ import {
   type NugetRegistry,
   type DockerRegistry,
 } from '../publishing/index.js';
+import {
+  dockerRegistryType,
+  npmRegistryType,
+  nugetRegistryType,
+} from '../publishing/builtin-registry-types.js';
+import type { RegistryType } from '../publishing/registry-types.js';
 import { BUILTIN_PROVIDER } from './provider-registry.js';
 import { applyPlugin } from './apply-plugin.js';
 import { builtinDeployMethods } from './deploy-methods.js';
@@ -282,8 +292,8 @@ const docker: ArtifactType<DockerArtifact> = {
         console.log(`  ⏭️  ${registryId}: build version, not pushed to non-GitHub registry`);
         continue;
       }
-      const tempImage = `${resolveDockerImageBase(artifact.name, registry)}:${tempTag}`;
       const dockerRegistry = registry as DockerRegistry;
+      const tempImage = `${resolveDockerImageBase(artifact.name, dockerRegistry)}:${tempTag}`;
       await dockerLogin(
         dockerRegistry,
         getToken(registry),
@@ -471,6 +481,11 @@ export const builtinPlugin: GitFlowPlugin = {
     ...(firstPartyPlugin.artifactTypes ?? {}),
   },
   deployMethods: [...builtinDeployMethods, ...(firstPartyPlugin.deployMethods ?? [])],
+  registryTypes: {
+    npm: npmRegistryType as RegistryType<never>,
+    nuget: nugetRegistryType as RegistryType<never>,
+    docker: dockerRegistryType as RegistryType<never>,
+  },
 };
 
 // Registered at module load, before anything can dispatch an artifact.

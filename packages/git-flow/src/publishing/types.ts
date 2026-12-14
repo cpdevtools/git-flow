@@ -11,9 +11,14 @@ export interface RegistryConfig {
 }
 
 /**
- * Base registry configuration
+ * Base registry configuration: what every registries.yml entry has.
+ *
+ * `type` names a registry type: a built-in (`npm`, `nuget`, `docker`) or one a
+ * plugin supplies. Each type defines its own further fields (see RegistryType).
  */
 export interface BaseRegistry {
+  /** Registry type */
+  type: string;
   /** Environment variable name for authentication token */
   auth: string;
 }
@@ -52,9 +57,10 @@ export interface DockerRegistry extends BaseRegistry {
 }
 
 /**
- * Union type for all registry types
+ * Any registries.yml entry. Handlers that need their type's fields cast to it
+ * (e.g. `registry as NpmRegistry`), since the type may come from a plugin.
  */
-export type Registry = NpmRegistry | NugetRegistry | DockerRegistry;
+export type Registry = BaseRegistry;
 
 /**
  * Options for publishing to NPM
