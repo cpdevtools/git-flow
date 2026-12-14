@@ -14,6 +14,7 @@
  * version go there.
  */
 
+import type { Artifact } from '@cpdevtools/ts-dev-utilities/artifacts';
 import { ProviderRegistry, type PluginAnchor } from '../artifacts/provider-registry.js';
 import type { BaseRegistry, VerificationResult } from './types.js';
 
@@ -24,11 +25,13 @@ export interface RegistryType<R extends BaseRegistry = BaseRegistry> {
    */
   validate(name: string, registry: R): void;
   /**
-   * Whether `artifactName@version` is already in this registry. Publish asks
-   * before publishing (to skip) and after (to verify).
+   * Whether this version of the artifact is already in this registry. Publish
+   * asks before publishing (to skip) and after (to verify). `version` is the
+   * artifact type's `getVersion`. The whole artifact is passed, not just its
+   * name, because a type may keep per-artifact settings on it (a project id).
    */
   isPublished(
-    artifactName: string,
+    artifact: Artifact,
     version: string,
     registry: R,
     token?: string,

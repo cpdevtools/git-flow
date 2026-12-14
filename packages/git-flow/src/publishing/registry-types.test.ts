@@ -55,16 +55,19 @@ describe('validateRegistryConfig', () => {
 });
 
 describe('verifyPublication', () => {
-  it("asks the registry's type", async () => {
+  it("asks the registry's type, passing the artifact", async () => {
     const isPublished = vi.fn(async () => ({ published: true, version: '1.2.0' }));
     await installRegistryType('verified', { validate() {}, isPublished });
     const registry = { type: 'verified', auth: 'EXAMPLE_TOKEN', baseUrl: 'https://example.test' };
 
-    await expect(verifyPublication('my-mod', '1.2.0', registry, 'secret')).resolves.toEqual({
+    const artifact = { type: 'example-artifact', name: 'my-mod', project: 'AbCd1234' };
+
+    await expect(verifyPublication(artifact, '1.2.0', registry, 'secret')).resolves.toEqual({
       published: true,
       version: '1.2.0',
     });
-    expect(isPublished).toHaveBeenCalledWith('my-mod', '1.2.0', registry, 'secret');
+    // The whole artifact, so the type can read its own settings (here, the project).
+    expect(isPublished).toHaveBeenCalledWith(artifact, '1.2.0', registry, 'secret');
   });
 });
 

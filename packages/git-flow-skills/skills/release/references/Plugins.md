@@ -112,7 +112,7 @@ still does the publishing, dispatching on `registry.type` in its `publish`.
 interface RegistryType<R extends BaseRegistry> {
   validate(name: string, registry: R): void;
   isPublished(
-    artifactName: string,
+    artifact: Artifact,
     version: string,
     registry: R,
     token?: string,
@@ -124,7 +124,8 @@ interface RegistryType<R extends BaseRegistry> {
 - `validate` checks the entry's own fields and throws with the entry's name. git-flow has already
   checked `type` and `auth`.
 - `isPublished` is asked before publishing, to skip a version that is already there, and after, to
-  verify it arrived. `artifactName` and `version` come from the artifact type's `name` and
+  verify it arrived. It gets the whole artifact, as `release-artifacts.yml` and `pack` left it, so a
+  type can read per-artifact settings such as a project id; `version` is the artifact type's
   `getVersion`.
 - `isGitHubHosted` decides whether a `.build.*` version may be published there. Leave it out for an
   external registry: absent means no.

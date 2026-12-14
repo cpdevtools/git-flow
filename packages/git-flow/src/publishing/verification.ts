@@ -1,3 +1,4 @@
+import type { Artifact } from '@cpdevtools/ts-dev-utilities/artifacts';
 import { $ } from 'zx';
 import { writeFile, unlink } from 'fs/promises';
 import { join } from 'path';
@@ -208,13 +209,14 @@ export async function isDockerPublished(
 }
 
 /**
- * Whether `artifactName@version` is in the registry, asked of its registry type.
+ * Whether this version of the artifact is in the registry, asked of the
+ * registry's type.
  */
 export async function verifyPublication(
-  artifactName: string,
+  artifact: Artifact,
   version: string,
   registry: Registry,
   token?: string,
 ): Promise<VerificationResult> {
-  return getRegistryType(registry.type).isPublished(artifactName, version, registry, token);
+  return getRegistryType(registry.type).isPublished(artifact, version, registry, token);
 }
