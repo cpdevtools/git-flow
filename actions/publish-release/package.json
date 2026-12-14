@@ -11,5 +11,5 @@
   },
   "author": "CPDevTools",
   "license": "MIT",
-  "packageManager": "pnpm@11.5.0"
+  "packageManager": "pnpm@12.29.0"
 }
