@@ -1,9 +1,10 @@
-import { rm, writeFile } from 'node:fs/promises';
-import { basename, dirname, join } from 'path';
-import { homedir } from 'os';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'path';
+import { tmpdir } from 'os';
 import * as semver from 'semver';
 import { $ } from 'zx';
 import type {
+  NpmRegistry,
   NpmPublishOptions,
   NugetPublishOptions,
   DockerPublishOptions,
@@ -189,27 +190,36 @@ export async function dockerPushWithRetry(
 }
 
 /**
+ * Write a throwaway npm user config holding the registry's token, for
+ * `npm --userconfig`. The caller removes its directory when done.
+ *
+ * Not ~/.npmrc: actions/setup-node points NPM_CONFIG_USERCONFIG at its own
+ * file, and npm then never reads ~/.npmrc, so a token written there is
+ * silently ignored and npmjs.com answers ENEEDAUTH. `--userconfig` wins over
+ * that variable.
+ */
+export async function writeNpmUserConfig(registry: NpmRegistry, token: string): Promise<string> {
+  const registryUrl = new URL(registry.url);
+  // Include trailing slash for registry path to match npm's expectations
+  const registryPath = registryUrl.pathname.endsWith('/')
+    ? registryUrl.pathname
+    : registryUrl.pathname + '/';
+  let content = `//${registryUrl.host}${registryPath}:_authToken=${token}\n`;
+  if (registry.scope) {
+    content += `${registry.scope}:registry=${registry.url}\n`;
+  }
+  const path = join(await mkdtemp(join(tmpdir(), 'git-flow-npmrc-')), '.npmrc');
+  await writeFile(path, content, { mode: 0o600 });
+  return path;
+}
+
+/**
  * Publish NPM package to registry
  */
 export async function publishToNpm(options: NpmPublishOptions): Promise<void> {
   const { artifactPath, registry, token, packageName, version, floatingTags } = options;
 
-  // Create .npmrc in home directory (where npm looks for auth by default)
-  const npmrcPath = join(homedir(), '.npmrc');
-  const registryUrl = new URL(registry.url);
-
-  // Include trailing slash for registry path to match npm's expectations
-  const registryPath = registryUrl.pathname.endsWith('/')
-    ? registryUrl.pathname
-    : registryUrl.pathname + '/';
-  let npmrcContent = `//${registryUrl.host}${registryPath}:_authToken=${token}\n`;
-
-  if (registry.scope) {
-    npmrcContent += `${registry.scope}:registry=${registry.url}\n`;
-  }
-
-  console.log(`  📝 Writing .npmrc to ${npmrcPath}`);
-  await writeFile(npmrcPath, npmrcContent);
+  const npmrcPath = await writeNpmUserConfig(registry, token);
 
   // npm insists on a dist-tag at publish and defaults to `latest`, so the tag
   // is always explicit here — `latest` must only move for the highest stable.
@@ -230,13 +240,13 @@ export async function publishToNpm(options: NpmPublishOptions): Promise<void> {
 
   try {
     if (publishTag && provenance) {
-      await $`npm publish ${artifactPath} --registry ${registry.url} --tag ${publishTag} --provenance --access public`;
+      await $`npm publish ${artifactPath} --registry ${registry.url} --tag ${publishTag} --provenance --access public --userconfig ${npmrcPath}`;
     } else if (publishTag) {
-      await $`npm publish ${artifactPath} --registry ${registry.url} --tag ${publishTag}`;
+      await $`npm publish ${artifactPath} --registry ${registry.url} --tag ${publishTag} --userconfig ${npmrcPath}`;
     } else if (provenance) {
-      await $`npm publish ${artifactPath} --registry ${registry.url} --provenance --access public`;
+      await $`npm publish ${artifactPath} --registry ${registry.url} --provenance --access public --userconfig ${npmrcPath}`;
     } else {
-      await $`npm publish ${artifactPath} --registry ${registry.url}`;
+      await $`npm publish ${artifactPath} --registry ${registry.url} --userconfig ${npmrcPath}`;
     }
 
     // Best effort: the version is published and verified above; a pointer that
@@ -245,7 +255,7 @@ export async function publishToNpm(options: NpmPublishOptions): Promise<void> {
     for (const tag of floatingTags.slice(1)) {
       const spec = `${packageName}@${version}`;
       try {
-        await $`npm dist-tag add ${spec} ${tag} --registry ${registry.url}`;
+        await $`npm dist-tag add ${spec} ${tag} --registry ${registry.url} --userconfig ${npmrcPath}`;
         console.log(`  🏷️  dist-tag ${tag} → ${version}`);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -256,8 +266,7 @@ export async function publishToNpm(options: NpmPublishOptions): Promise<void> {
       }
     }
   } finally {
-    // Clean up .npmrc
-    await rm(npmrcPath, { force: true }).catch(() => {});
+    await rm(dirname(npmrcPath), { recursive: true, force: true }).catch(() => {});
   }
 }
 
