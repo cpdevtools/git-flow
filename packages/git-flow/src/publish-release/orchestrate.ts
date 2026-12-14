@@ -145,12 +145,10 @@ export async function runPublishRelease(
         // once; every later step works from this object and its id, never
         // from another list scan.
         const tag = getReleaseTag(project.name, project.version);
-        const release = await resolveRelease(
-          options.githubToken,
-          options.owner,
-          options.repo,
-          { tag, releaseId: project.releaseId },
-        );
+        const release = await resolveRelease(options.githubToken, options.owner, options.repo, {
+          tag,
+          releaseId: project.releaseId,
+        });
 
         if (!release) {
           throw new Error(
@@ -370,12 +368,7 @@ async function publishProjectArtifacts(
           projectVersion,
         );
 
-        const verification = await verifyPublication(
-          artifact.name,
-          artifactVersion,
-          registry,
-          token,
-        );
+        const verification = await verifyPublication(artifact, artifactVersion, registry, token);
 
         if (verification.published) {
           console.log(`  ⏭️  Skipping ${artifact.name} - already published to ${registryId}`);
@@ -392,7 +385,7 @@ async function publishProjectArtifacts(
 
         // Verify publication
         const postVerification = await verifyPublication(
-          artifact.name,
+          artifact,
           artifactVersion,
           registry,
           token,

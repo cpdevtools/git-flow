@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { findWorkspaceRoot, loadPlugins } from './load-plugins.js';
 import { getArtifactType, listArtifactTypes, registerArtifactType } from './index.js';
 import { getDeployMethod } from './deploy-methods.js';
+import { findRegistryType } from '../publishing/registry-types.js';
 
 let root: string;
 let counter = 0;
@@ -170,6 +171,29 @@ describe('loadPlugins discovery', () => {
   // ./package.json makes require.resolve(pkg + '/package.json') throw for a
   // healthy, importable package — which the old code classified as "not
   // installed" and dropped without a word.
+  it('registers registry types from the manifest and from the register() hook', async () => {
+    const name = '@org/git-flow-plugin-registries';
+    await writeManifest(root, { name: 'root', devDependencies: { [name]: '1.0.0' } });
+    await installPlugin(
+      root,
+      name,
+      `const registryType = {
+         validate() {},
+         async isPublished() { return { published: true }; },
+       };
+       module.exports = {
+         name: ${JSON.stringify(name)},
+         registryTypes: { 'from-manifest': registryType },
+         register(api) { api.registerRegistryType('from-hook', registryType); },
+       };`,
+    );
+
+    await loadPlugins({ workspaceRoot: root });
+
+    expect(findRegistryType('from-manifest')).toBeDefined();
+    expect(findRegistryType('from-hook')).toBeDefined();
+  });
+
   it('loads a plugin whose exports map hides its package.json', async () => {
     const name = '@org/git-flow-plugin-strict-exports';
     await writeManifest(root, { name: 'root', devDependencies: { [name]: '1.0.0' } });

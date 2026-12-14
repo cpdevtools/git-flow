@@ -25,6 +25,7 @@
  *   name: '@org/git-flow-plugin-helm',
  *   artifactTypes: { 'helm-chart': helmHandler },
  *   deployMethods: [{ artifactType: 'docker-image', method: 'k8s', handler: k8sHandler }],
+ *   registryTypes: { chartmuseum: chartMuseumRegistry },
  * } satisfies GitFlowPlugin;
  * ```
  *
@@ -37,8 +38,14 @@
  */
 
 import type { Artifact } from '@cpdevtools/ts-dev-utilities/artifacts';
+import type { RegistryType } from '../publishing/registry-types.js';
 import type { DeployMethodHandler } from './deploy-methods.js';
 import type { ArtifactType } from './types.js';
+
+// What a registry type handler receives and returns, re-exported so a plugin
+// author finds the whole contract here.
+export type { RegistryType } from '../publishing/registry-types.js';
+export type { BaseRegistry, Registry, VerificationResult } from '../publishing/types.js';
 
 // Defined in provider-registry (which imports nothing) and re-exported here so
 // the plugin contract stays the single place a plugin author has to read.
@@ -60,6 +67,7 @@ export interface DeployMethodRegistration {
 export interface PluginApi {
   registerArtifactType(type: string, handler: ArtifactType<Artifact>): void;
   registerDeployMethod(artifactType: string, method: string, handler: DeployMethodHandler): void;
+  registerRegistryType(type: string, handler: RegistryType): void;
 }
 
 export interface GitFlowPlugin {
@@ -72,6 +80,11 @@ export interface GitFlowPlugin {
   artifactTypes?: Record<string, ArtifactType<never>>;
   /** Deploy methods this plugin supplies, each scoped to an artifact type. */
   deployMethods?: DeployMethodRegistration[];
+  /**
+   * Registry types this plugin supplies, keyed by the `type:` a registries.yml
+   * entry names. The plugin's artifact type publishes to them.
+   */
+  registryTypes?: Record<string, RegistryType<never>>;
   /**
    * Escape hatch for plugins that must compute their registrations. Runs after
    * the declarative fields are applied.
