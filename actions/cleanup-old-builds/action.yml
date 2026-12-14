@@ -26,7 +26,7 @@ runs:
   using: 'composite'
   steps:
     - name: Setup Node.js
-      uses: actions/setup-node@v6
+      uses: actions/setup-node@v7
       with:
         node-version: '24'
         registry-url: 'https://npm.pkg.github.com'
@@ -44,7 +44,7 @@ runs:
         # action-setup joins it onto GITHUB_WORKSPACE, and github.action_path
         # lives outside it. Keep in sync with packageManager in this action's
         # package.json.
-        version: 11.5.0
+        version: 12.29.0
 
     # The workspace lockfile resolves @cpdevtools/* from npm.pkg.github.com,
     # which requires a token even to read package metadata. Without it pnpm's

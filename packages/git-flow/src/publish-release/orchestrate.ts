@@ -42,6 +42,14 @@ import {
 } from '../build-pack/github.js';
 
 /**
+ * A registry can take minutes to show a version it has just accepted (npmjs
+ * does for a package's first publish), so the check after publishing tries
+ * again this many times, this far apart, before calling the publish failed.
+ */
+const VERIFY_RETRIES = 30;
+const VERIFY_RETRY_DELAY_MS = 30_000;
+
+/**
  * Download a release's assets to a local directory.
  */
 async function downloadReleaseAssets(
@@ -384,12 +392,14 @@ async function publishProjectArtifacts(
         );
 
         // Verify publication
-        const postVerification = await verifyPublication(
-          artifact,
-          artifactVersion,
-          registry,
-          token,
-        );
+        let postVerification = await verifyPublication(artifact, artifactVersion, registry, token);
+        for (let retry = 1; !postVerification.published && retry <= VERIFY_RETRIES; retry++) {
+          console.log(
+            `  ⏳ ${artifact.name} not in ${registryId} yet, checking again in ${VERIFY_RETRY_DELAY_MS / 1000}s (${retry}/${VERIFY_RETRIES})`,
+          );
+          await new Promise((resolve) => setTimeout(resolve, VERIFY_RETRY_DELAY_MS));
+          postVerification = await verifyPublication(artifact, artifactVersion, registry, token);
+        }
 
         if (!postVerification.published) {
           throw new Error(

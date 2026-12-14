@@ -97,7 +97,7 @@
     "dist",
     "src"
   ],
-  "packageManager": "pnpm@11.5.0",
+  "packageManager": "pnpm@12.29.0",
   "publishConfig": {
     "main": "./dist/index.js",
     "types": "./dist/index.d.ts"

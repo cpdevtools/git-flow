@@ -96,7 +96,7 @@ Full inputs are in [Actions and Workflows](Actions.md).
   "name": "@org/my-repo",
   "version": "0.0.0-MAIN",
   "private": true,
-  "packageManager": "pnpm@11.5.0",
+  "packageManager": "pnpm@12.29.0",
   "devDependencies": {
     "@cpdevtools/git-flow": "…",
     "@cpdevtools/git-flow-cli": "…",
