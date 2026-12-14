@@ -100,7 +100,7 @@ After publishing, each artifact is looked up at the released version, and the ch
 NuGet registry therefore gets verification without needing to implement anything.
 
 A registry can take a few minutes to show a version it has just accepted (npmjs does for a package's
-first version), so a version that is not there yet is looked up again every 30 seconds, for up to 5
+first version), so a version that is not there yet is looked up again every 30 seconds, for up to 15
 minutes, before the publish is called failed.
 
 ## `.build.*` versions stay on GitHub

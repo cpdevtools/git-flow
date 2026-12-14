@@ -46,7 +46,7 @@ import {
  * does for a package's first publish), so the check after publishing tries
  * again this many times, this far apart, before calling the publish failed.
  */
-const VERIFY_RETRIES = 10;
+const VERIFY_RETRIES = 30;
 const VERIFY_RETRY_DELAY_MS = 30_000;
 
 /**
