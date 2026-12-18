@@ -37,6 +37,7 @@ export {
   serviceReplicas,
   waitForSwarmConvergence,
   waitForSwarmJobCompletion,
+  jobTasksStarting,
   serviceJobStatus,
   rolloutStateOf,
   aggregateRollout,

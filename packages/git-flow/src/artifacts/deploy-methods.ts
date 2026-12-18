@@ -539,7 +539,7 @@ export const dockerSwarmJob: DeployMethodHandler = {
         versioning: versioning ?? 'singleton',
         deployCommand: SWARM_JOB_DEPLOY_COMMAND,
         // The docker service name (`docker service ls`), rendered at pack time.
-        // The deploy side polls this service's .ServiceStatus for job completion.
+        // The deploy side polls this service's task counts for job completion.
         swarmService: `@{ STACK_SERVICE_ID }`,
         teardownCommand: stack
           ? `docker service rm @{ STACK_SERVICE_ID }`

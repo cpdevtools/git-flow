@@ -95,9 +95,9 @@ to be observed separately.
 **One-shot jobs (`method: swarm-job`).** A swarm job (`deploy.mode: global-job` / `replicated-job`)
 runs its tasks to completion and exits — it never reaches a running steady state, so
 `waitForSwarmConvergence` would sit until its timeout and false-report FAILURE. `waitForSwarmJobCompletion`
-polls the service's `.ServiceStatus` (`{ desired, running, completed }`) instead and returns
-`completed` when `running == 0 && completed >= desired`, `failed` when the tasks settle unmet and
-stop retrying, or `timed-out`. It is two-phase: a start-grace window first waits for the forced
+polls the job's counts instead, from `docker service ls` (`running/desired (completed/total completed)`;
+`docker service inspect` never fills them), and returns `completed` when `running == 0 && completed >= total`,
+`failed` when the tasks settle unmet with none still pending or starting, or `timed-out`. It is two-phase: a start-grace window first waits for the forced
 iteration to register, so a previous deploy's already-complete counts are never misread as this
 run's success. The CLI (`run.ts`) dispatches to it when `method === 'swarm-job'`; `completed` → the
 deploy succeeds, `failed`/`timed-out` → exit 1.
