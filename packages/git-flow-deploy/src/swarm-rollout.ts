@@ -280,12 +280,16 @@ export async function waitForSwarmConvergence(
 //
 // A job's tasks run to completion and exit; the service never sits at "N
 // running healthy" and has no rolling UpdateStatus, so waitForSwarmConvergence
-// never resolves for one. Swarm exposes per-iteration progress through
-// `.ServiceStatus` ({DesiredTasks, RunningTasks, CompletedTasks}, Docker API
-// >= 1.41), which is the signal this waiter uses.
+// never resolves for one. Swarm keeps per-iteration counts in the service's
+// ServiceStatus, but only fills them in the service LIST (`docker service ls`,
+// the API's ServiceList with status=true); `docker service inspect` always
+// leaves the field null. `docker service ls` prints them for a job as
+// `running/desired (completed/total completed)`, which is the signal this
+// waiter uses.
 
-/** `docker service inspect .ServiceStatus` — desired/running/completed task counts. */
+/** A job's task counts, as `docker service ls` prints them for the current iteration. */
 export interface SwarmJobStatus {
+  /** Completions the iteration needs: the total in brackets. */
   desired: number;
   running: number;
   completed: number;
@@ -302,29 +306,61 @@ export interface JobCompletionResult {
 }
 
 /**
- * Read a job service's task counts from `.ServiceStatus`. Returns null when the
- * field is absent (older Docker, or the service was never a job) so callers can
- * distinguish "no data" from a genuine zero.
+ * Read a job service's task counts from `docker service ls`, which prints a job
+ * as `running/desired (completed/total completed)`: `0/1 (1/1 completed)` for a
+ * finished replicated job, `0/0 (1/1 completed)` for a finished global job.
+ * `desired` is the total in brackets, the completions the iteration needs: a
+ * global job's middle number only counts the tasks still to finish. Returns null
+ * when the service isn't listed or isn't a job, so callers can tell "no data"
+ * from a genuine zero.
  */
 export function serviceJobStatus(
   service: string,
   run: DockerRunner = defaultRunner,
 ): SwarmJobStatus | null {
   if (!SWARM_NAME.test(service)) return null;
-  const res = run(['service', 'inspect', service, '--format', '{{json .ServiceStatus}}']);
+  const res = run([
+    'service',
+    'ls',
+    '--filter',
+    `name=${service}`,
+    '--format',
+    '{{.Name}} {{.Replicas}}',
+  ]);
   if (res.status !== 0) return null;
-  let raw: { DesiredTasks?: number; RunningTasks?: number; CompletedTasks?: number } | null;
-  try {
-    raw = JSON.parse(res.stdout.trim() || 'null') as typeof raw;
-  } catch {
-    return null;
+
+  for (const line of res.stdout.split('\n')) {
+    const trimmed = line.trim();
+    const sep = trimmed.indexOf(' ');
+    if (sep === -1) continue;
+    // `--filter name=` is a prefix match: require the exact name.
+    if (trimmed.slice(0, sep) !== service) continue;
+    const match = /^(\d+)\/\d+ \((\d+)\/(\d+) completed\)$/.exec(trimmed.slice(sep + 1).trim());
+    if (!match) return null;
+    return { running: Number(match[1]), completed: Number(match[2]), desired: Number(match[3]) };
   }
-  if (!raw) return null;
-  return {
-    desired: raw.DesiredTasks ?? 0,
-    running: raw.RunningTasks ?? 0,
-    completed: raw.CompletedTasks ?? 0,
-  };
+  return null;
+}
+
+/**
+ * How many of a job's tasks are still on their way to running: pending a node,
+ * pulling the image, starting. Their counts look the same as a failed task's
+ * (nothing running, nothing completed), so only the task list tells them apart:
+ * a task on its way still wants `Complete`, while a failed one wants `Shutdown`.
+ * Returns null when the tasks can't be read.
+ */
+export function jobTasksStarting(service: string, run: DockerRunner = defaultRunner): number | null {
+  if (!SWARM_NAME.test(service)) return null;
+  const res = run(['service', 'ps', service, '--format', '{{.DesiredState}} {{.CurrentState}}']);
+  if (res.status !== 0) return null;
+  let starting = 0;
+  for (const line of res.stdout.split('\n')) {
+    const [desired, current] = line.trim().split(/\s+/);
+    if (desired === 'Complete' && current !== undefined && current !== 'Complete' && current !== 'Running') {
+      starting += 1;
+    }
+  }
+  return starting;
 }
 
 export interface JobWaitOptions {
@@ -364,14 +400,15 @@ const DEFAULT_JOB_FAIL_STABILITY_POLLS = 3;
  * Block until a swarm job's current iteration completes, fails, or the deadline
  * passes.
  *
- * Verdict is driven entirely by `.ServiceStatus` (iteration-scoped, so a prior
- * run's tasks never leak in):
+ * Verdict is driven by the counts `docker service ls` prints (iteration-scoped,
+ * so a prior run's tasks never leak in):
  *   completed → running == 0 && completed >= desired (desired > 0)
- *   failed    → running == 0 && completed < desired, stable for
- *               failStabilityPolls consecutive polls (swarm settled with unmet
- *               completions and is not actively retrying)
- * A live task (running > 0) resets the failure counter, so retries are waited
- * through rather than misread as failure.
+ *   failed    → running == 0 && completed < desired, with no task on its way to
+ *               running, stable for failStabilityPolls consecutive polls (swarm
+ *               settled with unmet completions and is not actively retrying)
+ * A live task (running > 0), or one still pending, pulling or starting, resets
+ * the failure counter, so retries and slow starts are waited through rather than
+ * misread as failure; a task that never starts ends at the timeout.
  */
 export async function waitForSwarmJobCompletion(
   service: string,
@@ -423,6 +460,19 @@ export async function waitForSwarmJobCompletion(
       if (status.desired > 0 && status.running === 0 && status.completed >= status.desired) {
         onLine(`  ✓ ${service}: job complete (${status.completed}/${status.desired})`);
         return { service, state: 'completed', status, timedOut: false };
+      }
+      const starting =
+        status.desired > 0 && status.running === 0 && status.completed < status.desired
+          ? jobTasksStarting(service, run)
+          : 0;
+      if (starting) {
+        unmetStreak = 0;
+        onLine(`  … ${service}: ${starting} job task(s) waiting to run`);
+        if (now() >= deadline) {
+          return { service, state: 'timed-out', status, timedOut: true };
+        }
+        await sleep(intervalMs);
+        continue;
       }
       if (status.desired > 0 && status.running === 0 && status.completed < status.desired) {
         unmetStreak += 1;
